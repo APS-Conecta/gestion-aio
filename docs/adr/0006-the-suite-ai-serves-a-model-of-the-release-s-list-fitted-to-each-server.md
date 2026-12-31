@@ -6,7 +6,7 @@
 # 6. The Suite AI serves a Model of the release's list, fitted to each server
 
 Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375) and
-2026-12-31 (spec APS-Conecta/ia#309, tickets #772, #773, #774 and #775). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
+2026-12-31 (spec APS-Conecta/ia#309, tickets #772, #773, #774, #775 and #776). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
 [ADR 0002](0002-the-suite-ai-s-model-is-gemma4-e2b.md); amends [ADR 0005](0005-our-apps-reach-the-model-only-through-nextclouds-ai-layer.md).
 
 ## Context
@@ -110,7 +110,24 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   the Model in use (#516). E2B takes the place of one that
   only the card could hold once it is there and answers, trying again until there is internet to download it, and the
   administrators get one notification. The old Model stays in Ollama until the step runs again, twenty
-  minutes later or more, so a run that already asked it gets its answer. A card that comes back changes nothing.
+  minutes later or more, so a run that already asked it gets its answer.
+- A card that is added, changed or comes back is used from the server's next start (#776). `fit-model` compares the card
+  it finds with the one the engine's container was made with, and with the vendor and the memory of the last choice handed
+  over. While they agree, as at nearly every start, nothing restarts. Otherwise it makes the engine's container
+  and speech's again by the step's own code, and the contract follows. The Model in use stays and nothing is downloaded:
+  the embedding model comes with the card only if Ollama has it.
+  - An AMD or Intel card also needs its render devices in AIO's own container, which is made again when it lacks them,
+    on the image it runs, for the installed bundle may be older. The one before is set aside, not deleted, until the
+    engine works with the card.
+  - Whatever fails, a power cut included, leaves the suite on the processor as it was, and the journal says why. It is
+    tried once at each start.
+  - What restarts has the suite for itself: it waits while the night, the repair command, AIO's page, the installer or
+    the start without a lost card has it, and for a night that was cut short to end. An AIO container just made is no boot
+    for `lost-card.sh`, so the two do not undo each other.
+  - Nextcloud's own container gets the card in the next night, when AIO makes it again.
+- When «Revisar» would mark a larger Model with that card than the one in use, and the engine uses the card, each
+  administrator gets one notification that leads to «Modelo», once for each card and Model. It goes away once another
+  Model is in use. A card that was there at the last start tells nothing, for whoever chose E2B had it in sight.
 - Qwen 3.5 9B and Gemma 4 12B are listed for GPU servers with no automated check (the owner's ruling).
 
 ## Considered Options

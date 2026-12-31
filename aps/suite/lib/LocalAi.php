@@ -15,13 +15,14 @@ use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\IGroupManager;
 use OCP\Notification\IManager;
+use OCP\Notification\INotification;
 
 /**
  * «IA» in Nextcloud: the connector to the engine, the Model it uses and the «IA» contract (CONTEXT.md), from the choice
  * the Provisionador hands over as the answer `ia`: the operator's pick (`model`, written once), the CPUs, the GiB a
  * Model may take in the server's memory (`room`, `room_in_use` for the one in use) and on its graphics card
- * (`gpu_room`), the card's vendor, whether speech runs and the engine keeps the embedding model, and «IA»'s shared
- * destinations. The Model in use stays while the server can run it, also off the Model list; otherwise the preselected
+ * (`gpu_room`), the card's vendor, whether speech runs and the engine keeps the embedding model, the Model that a card
+ * new to the server could use (`offer`), and «IA»'s shared destinations. The Model in use stays while the server can run it, also off the Model list; otherwise the preselected
  * one takes its place once it is there and answers. Every run leaves the Model in use loaded, and the engine never lets
  * go of one by itself (community-containers/ollama).
  */
@@ -105,6 +106,7 @@ class LocalAi {
 			return;
 		}
 		$this->load($model . self::BUILT);
+		$this->offer($model);
 		$this->contract($model);
 		$this->clean($model);
 	}
@@ -140,7 +142,7 @@ class LocalAi {
 		if ($model !== $used || $onCard) {
 			$this->ask('POST', 'generate', ['model' => $model . self::BUILT, 'prompt' => 'Hola', 'stream' => false, 'options' => ['num_predict' => 1]], self::ANSWER);
 		}
-		if ($onCard && $model !== $this->models()[0]['model'] && array_column($this->ask('GET', 'ps')['models'], 'size_vram', 'name')[$model . self::BUILT] === 0) {
+		if ($onCard && $model !== $this->models()[0]['model'] && $this->inCard($model) === 0) {
 			// Only the card could hold it, and the engine does not use the card.
 			if ($model !== $used) {
 				$this->delete($model . self::BUILT);
@@ -276,11 +278,48 @@ class LocalAi {
 		}
 		$notification = $this->notifications->createNotification()->setApp('aps_suite')->setObject('ia', 'model');
 		$this->notifications->markProcessed($notification);
-		$notification->setSubject('wrong', ['wrong' => '«IA» cambia de modelo', 'remedy' => $why])->setDateTime($this->time->getDateTime());
+		$notification->setSubject('wrong', ['wrong' => '«IA» cambia de modelo', 'remedy' => $why]);
+		$this->notify($notification);
+		$this->config->setValueString('aps_suite', 'ia_told', "$used $model");
+	}
+
+	/**
+	 * Tells the administrators, once for each card and Model, that a card new to the server can use a larger Model than
+	 * the one in use. The notice leaves with that one (Notifier) or with the card.
+	 */
+	private function offer(string $model): void {
+		$offer = $this->listed($this->server['offer'] ?? '');
+		$notification = $this->notifications->createNotification()->setApp('aps_suite')->setObject('ia', 'card');
+		if ($offer === null || $offer['memory_gib'] <= $this->need($model, $this->held())) {
+			$this->notifications->markProcessed($notification);
+			return;
+		}
+		$told = $this->config->getValueArray('aps_suite', 'ia_offered');
+		$new = "{$this->server['gpu_vendor']} {$this->server['gpu_room']} {$offer['model']}";
+		// A card that the engine does not use promises nothing.
+		if (in_array($new, $told, true) || !$this->inCard($model)) {
+			return;
+		}
+		$notification->setSubject('wrong', [
+			'wrong' => '«IA» puede usar un modelo mejor',
+			'remedy' => "El servidor tiene una tarjeta gráfica que puede usar {$offer['name']}, que responde bien más preguntas. Puedes cambiar el modelo en «Modelo».",
+			'used' => $this->connector('default_completion_model_id'),
+		]);
+		$this->notify($notification);
+		$this->config->setValueArray('aps_suite', 'ia_offered', [...$told, $new]);
+	}
+
+	/** The bytes of the Model that the engine has on the graphics card; null while it is not loaded. */
+	private function inCard(string $model): ?int {
+		return array_column($this->ask('GET', 'ps')['models'], 'size_vram', 'name')[$model . self::BUILT] ?? null;
+	}
+
+	/** One notification for each administrator. */
+	private function notify(INotification $notification): void {
+		$notification->setDateTime($this->time->getDateTime());
 		foreach ($this->groups->get('admin')->getUsers() as $administrator) {
 			$this->notifications->notify((clone $notification)->setUser($administrator->getUID()));
 		}
-		$this->config->setValueString('aps_suite', 'ia_told', "$used $model");
 	}
 
 	private function connector(string $key): string {

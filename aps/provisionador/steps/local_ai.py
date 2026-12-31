@@ -48,7 +48,10 @@ whether on the processor.
 Without room, or while its download fails, the engine keeps one Model loaded, the install summary says so, and «IA»
 searches by words alone.
 
-At each boot `fit_model` hands the server over again, for one that lost its graphics card or gained memory since.
+At each boot `use_card` gives a graphics card that is new to the server, or another one than before, to the engine and
+the Speech model, as the step does, and `fit_model` hands the server over again, for one that lost its card or gained
+memory since. The Model in use stays, and the Suite app's step tells the administrators when the card holds the one
+«Revisar» would mark and that is larger.
 
 Off, the connector and the app are disabled — the app keeps its data — and the engine's and the Speech model's
 containers stop and leave AIO's list; Ollama's volume, with the model, stays. A Suite release pins Ollama's image (its
@@ -58,8 +61,11 @@ restarts the container on the same image, and nothing pulls the model again once
 
 import json
 import math
+import sys
 import time
+import traceback
 from pathlib import Path
+from types import SimpleNamespace
 
 import apps
 import teams
@@ -230,6 +236,12 @@ PLACES = {
     "none": "«IA»: el modelo corre en el procesador.",
     None: "«IA»: no se pudo comprobar si el modelo corre en la tarjeta gráfica o en el procesador.",
 }
+NO_CARD = (
+    "«IA» sigue en el procesador: no pudo usar la tarjeta gráfica nueva del servidor. Lo intentará de nuevo cuando el "
+    "servidor se reinicie."
+)
+REFUSED_CARD = "Docker no inicia el contenedor de «IA» con la tarjeta gráfica."
+BACK_RETRY = "«IA»: aún no vuelve al procesador; se reintenta."
 UNUSED_GPU = "«IA»: el modelo {} necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo {}."
 USE_THE_GPU = " Para usar el primero, actualiza el controlador de la tarjeta y elígelo en la administración de «IA»."
 
@@ -436,11 +448,11 @@ def own_tag(tag):
     return (tag or "").removesuffix(threaded("")) or None
 
 
-def place(suite, model):
+def place(suite, tag):
     """Where the Model runs, as Ollama says once it is loaded, by PLACES' keys: no answer stops nothing."""
     try:
-        suite.answer(threaded(model["model"]))
-        return suite.on_gpu(threaded(model["model"]))
+        suite.answer(threaded(tag))
+        return suite.on_gpu(threaded(tag))
     except Unreachable:
         return None
 
@@ -455,12 +467,16 @@ def fetch(context, model, models):
             raise Unreachable(MOVED.format(model["model"]))
 
 
-def vectors(context, hardware, gpu, need):
+def vectors(context, hardware, gpu, need, downloads):
     """What «IA»'s `embeddings` key holds: the embedding model, once Ollama has it, where `embeds` finds it room;
-    empty otherwise, and the log says why. It never fails the step: «IA» then searches by words alone."""
+    empty otherwise, and the log says why. It never fails the step: «IA» then searches by words alone. Without
+    `downloads`, one that Ollama lacks stays out."""
     if not embeds(hardware, gpu, need):
         context.log(NO_VECTORS)
         return []
+    if not downloads:
+        there = embeddings(context.suite) or pinned(context.suite.models(), EMBEDDING)
+        return SERVED if there else []
     try:
         fetch(context, EMBEDDING, context.suite.models())
     except Unreachable:
@@ -479,10 +495,41 @@ def room(hardware, gpu, model):
     return round(gb * 10**9)
 
 
-def choice(suite, model, vectors):
+def handed_card(hardware, gpu):
+    """The card as the choice hands it over: its vendor, and the room it has for a Model."""
+    return {
+        # Without its driver or toolkit the suite does not use an NVIDIA card, so «IA» hears of none.
+        "gpu_vendor": "" if without_gpu(gpu) else vendor(gpu),
+        "gpu_room": gpu["memory_gib"] if gpu and fits(hardware) else 0,
+    }
+
+
+def same_card(handed, hardware, gpu):
+    """Whether the last choice, `handed`, was made with this card, by its vendor and its memory: one that could not be
+    read, 0, tells nothing."""
+    card = handed_card(hardware, gpu)
+    before = card | (handed or {})
+    rooms = {before["gpu_room"], card["gpu_room"]}
+    return before["gpu_vendor"] == card["gpu_vendor"] and (
+        0 in rooms or len(rooms) == 1
+    )
+
+
+def offer(handed, hardware, gpu):
+    """The Model that «Revisar» would mark with a card that is new to the server, for the Suite app's step to tell the
+    administrators when it is larger than the one in use; while the card stays, what the last choice had."""
+    if without_gpu(gpu):
+        return ""
+    if same_card(handed, hardware, gpu):
+        return (handed or {}).get("offer", "")
+    return preselected(hardware, gpu)["model"]
+
+
+def choice(suite, gpu, model, vectors, offer):
     """What the Suite app's step takes (aps/suite/lib/LocalAi.php): the tag of the Model picked, "" to leave the one in
-    use, and what this server gives «IA»; `vectors`, whether the engine keeps the embedding model loaded."""
-    hardware, gpu = suite.hardware(), suite.gpu()
+    use, and what this server gives «IA» with the `gpu` its engine has; `vectors`, whether the engine keeps the
+    embedding model loaded, and `offer`."""
+    hardware = suite.hardware()
     speech = speech_on(hardware["memory_gib"])
     room = hardware["memory_gib"] - SUITE_MEMORY_GIB - (SPEECH_CAP_GIB if speech else 0)
     return {
@@ -491,12 +538,10 @@ def choice(suite, model, vectors):
         # The reader's arrival never replaces the Model in use.
         "room": room - READER_CAP_GIB,
         "room_in_use": room,
-        "gpu_room": gpu["memory_gib"] if gpu and fits(hardware) else 0,
-        # Without its driver or toolkit the suite does not use an NVIDIA card, so «IA» hears of none.
-        "gpu_vendor": "" if without_gpu(gpu) else vendor(gpu),
         "speech": speech,
         "embeddings": bool(vectors),
-    }
+        "offer": offer,
+    } | handed_card(hardware, gpu)
 
 
 def hand_over(suite, chosen):
@@ -505,17 +550,63 @@ def hand_over(suite, chosen):
     suite.occ("config:app:set", "aps_suite", "ia", f"--value={text}")
 
 
-def set_up(suite, declared, model="", vectors=False):
+def set_up(suite, gpu, declared, model="", vectors=False, offer=""):
     """The choice of this moment, with the teams `declared`, and the Suite app's step that applies it."""
     hand_over(
         suite,
-        choice(suite, model, vectors)
+        choice(suite, gpu, model, vectors, offer)
         | {
             "escriba_teams": teams.escriba_teams(declared),
             "escriba_managers": [role for _, _, role in teams.POSITIONS],
         },
     )
     suite.occ("aps_suite:steps", STEP, timeout=STEP_WAIT)
+
+
+def containers(context, hardware, gpu, need):
+    """The engine's container and the Speech model's, made for the `gpu` and a Model that needs `need` GiB; the settings
+    of the first and the device of the second."""
+    suite = context.suite
+    speech = speech_on(hardware["memory_gib"])
+    # As the last run left it, so a rerun that changes nothing starts the engine once.
+    engine = {
+        "gpu": vendor(gpu),
+        "memory_gib": hardware["memory_gib"]
+        - SUITE_MEMORY_GIB
+        - (SPEECH_CAP_GIB if speech else 0),
+        "loaded": loaded(embeddings(suite)),
+    }
+    start(context, engine)
+    # Before the Model loads, so that speech leaves it the card.
+    device = speech_device(gpu, need)
+    suite.switch_speech(
+        {"memory_gib": SPEECH_CAP_GIB, "device": device} if speech else None
+    )
+    return engine, device
+
+
+def settle(context, hardware, gpu, engine, device, downloads=True, **handed):
+    """The rest of «IA» around the Model in use, once the `engine` and speech, on its `device`, run: where Ollama really
+    has the Model decides where speech and the embedding model run. `handed` is what the choice keeps."""
+    suite = context.suite
+    tag = in_use(suite)
+    where = place(suite, tag)
+    context.log(PLACES[where])
+    used = None if where == "none" else gpu
+    need = (entry(tag) or {}).get("memory_gib") or suite.model_memory(tag)
+    if speech_on(hardware["memory_gib"]) and speech_device(used, need) != device:
+        suite.switch_speech(
+            {"memory_gib": SPEECH_CAP_GIB, "device": speech_device(used, need)}
+        )
+    # Last, for the Model answers while the embedding model downloads.
+    served = vectors(context, hardware, used, need, downloads)
+    if loaded(served) != engine["loaded"]:
+        start(context, engine | {"loaded": loaded(served)})
+        if until(lambda: held(suite), lambda found: found is not None, WAIT) is None:
+            return [SILENT]
+    if served != embeddings(suite):
+        set_up(suite, gpu, context.teams, vectors=served, **handed)
+    return []
 
 
 def run(context):
@@ -546,19 +637,9 @@ def run(context):
     wanted = None
     if picked or entry(before):
         wanted = chosen(hardware, gpu, context.model if picked else before, used=before)
-    # As the last run left it, so a rerun that changes nothing starts the engine once.
-    engine = {
-        "gpu": vendor(gpu),
-        "memory_gib": hardware["memory_gib"]
-        - SUITE_MEMORY_GIB
-        - (SPEECH_CAP_GIB if wanted_speech else 0),
-        "loaded": loaded(embeddings(suite)),
-    }
-    start(context, engine)
-    # Before the Model loads, so that speech leaves it the card. The need of one off the list is asked of the engine below.
-    device = speech_device(gpu, wanted["memory_gib"] if wanted else math.inf)
-    voice = {"memory_gib": SPEECH_CAP_GIB, "device": device}
-    suite.switch_speech(voice if wanted_speech else None)
+    # The need of one off the list is asked of the engine below.
+    need = wanted["memory_gib"] if wanted else math.inf
+    engine, device = containers(context, hardware, gpu, need)
     suite.switch_reader(True)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
@@ -568,7 +649,8 @@ def run(context):
         fetch(context, wanted, models)
     if failed := apps.ensure(context, CONNECTOR, apps.IA):
         return failed
-    set_up(suite, context.teams, wanted["model"] if picked else "", embeddings(suite))
+    model = wanted["model"] if picked else ""
+    set_up(suite, gpu, context.teams, model, embeddings(suite))
     tag = in_use(suite)
     model = entry(tag) or {"model": tag, "name": tag}
     if picked and tag != wanted["model"]:
@@ -580,22 +662,7 @@ def run(context):
     context.log(
         (READY if wanted_speech else READY_WITHOUT_SPEECH).format(tag)
     )  # the log at «Listo» names the Model, whether speech runs and where the Model does
-    where = place(suite, model)
-    context.log(PLACES[where])
-    # Last, for the Model answers while the embedding model downloads.
-    if where == "none":
-        gpu = None
-    need = model.get("memory_gib") or suite.model_memory(tag)
-    if wanted_speech and speech_device(gpu, need) != device:
-        suite.switch_speech(voice | {"device": speech_device(gpu, need)})
-    served = vectors(context, hardware, gpu, need)
-    if loaded(served) != engine["loaded"]:
-        start(context, engine | {"loaded": loaded(served)})
-        if until(lambda: held(suite), lambda found: found is not None, WAIT) is None:
-            return [SILENT]
-    if served != embeddings(suite):
-        set_up(suite, context.teams, vectors=served)
-    return []
+    return settle(context, hardware, gpu, engine, device)
 
 
 def check(context):
@@ -631,22 +698,117 @@ def check(context):
     return []
 
 
-def fit_model(suite):
-    """The server as this boot finds it, handed to the Suite app's step, which has E2B take the place
-    of one that only a card the server lost could hold. Nothing changes with «IA» off. An Unreachable leaves the Model in
-    use, for the caller to try again."""
-    if ollama(suite) is None or not apps.enabled(suite) >= {APP, IA}:
-        return
-    suite.models()  # the engine answers
-    declared, handed = (
+def last_choice(suite):
+    """The teams the suite holds and the last choice handed over, None with neither."""
+    return (
         json.loads(
             suite.occ("config:app:get", "aps_suite", key, "--default-value=null")
             or "null"
         )
         for key in ("teams", "ia")
     )
-    # A pick the step has still to write stays.
-    set_up(suite, declared, (handed or {}).get("model", ""), embeddings(suite))
+
+
+def runs(suite):
+    """Whether «IA» is on, with its engine in AIO's list."""
+    return ollama(suite) is not None and apps.enabled(suite) >= {APP, IA}
+
+
+def use_card(suite):
+    """A card that is new to the server, or another one than before, goes to the engine and the Speech model, as the step
+    gives it, with the Model in use; with the engine made for the card that is there, nothing restarts. An AMD or Intel
+    card needs its render devices in AIO's own container first, made again only when it lacks them. Tried once at each
+    start: whatever fails leaves the suite as it was, on the processor, and the journal says why. An Unreachable comes
+    before anything changes, for the caller to try again: the suite does not answer yet, or another task has it."""
+    suite.remake_aio("settle")
+    if not runs(suite):
+        return
+    models = suite.models()  # the engine answers
+    hardware, gpu, tag = suite.hardware(), suite.gpu(), in_use(suite)
+    declared, handed = last_choice(suite)
+    if without_gpu(gpu) or not fits(hardware):
+        return
+    if suite.engine_has(vendor(gpu)) and same_card(handed, hardware, gpu):
+        return
+    # A Model that the engine no longer holds gives way first, in fit_model.
+    if tag not in models and threaded(tag or "") not in models:
+        return
+    context = SimpleNamespace(
+        suite=suite,
+        teams=declared,
+        log=lambda text: print(text, file=sys.stderr),
+    )
+    need = (entry(tag) or {}).get("memory_gib") or suite.model_memory(tag)
+    remade = vendor(gpu) != "nvidia" and not suite.aio_has_devices()
+    if remade:
+        with suite.turn():
+            try:
+                suite.remake_aio("card")
+            except Unreachable as failure:
+                context.log(f"{failure} {NO_CARD}")
+                return
+    with suite.turn():
+        try:
+            engine, device = containers(context, hardware, gpu, need)
+            if not suite.engine_has(vendor(gpu)):
+                failed = [REFUSED_CARD]
+            elif (
+                until(lambda: held(suite), lambda found: found is not None, WAIT)
+                is None
+            ):
+                failed = [SILENT]
+            else:
+                failed = settle(
+                    context,
+                    hardware,
+                    gpu,
+                    engine,
+                    device,
+                    downloads=False,
+                    model=(handed or {}).get("model", ""),
+                    offer=offer(handed, hardware, gpu),
+                )
+        except Unreachable as failure:
+            failed = [str(failure)]
+        except Exception:  # noqa: BLE001 a defect, which would have systemd try this again and again
+            traceback.print_exc()
+            failed = ["«IA»: error interno."]
+    if not failed:
+        suite.remake_aio("settle")
+        return
+    context.log(f"{failed[0]} {NO_CARD}")
+
+    def on_the_processor():
+        with suite.turn():
+            containers(context, hardware, None, need)
+
+    try:
+        if remade:
+            suite.remake_aio("back")
+        retried(context, on_the_processor, BACK_RETRY)
+    except Unreachable as failure:
+        context.log(str(failure))
+
+
+def fit_model(suite):
+    """The server as this boot finds it, handed to the Suite app's step, which has E2B take the place
+    of one that only a card the server lost could hold. Nothing changes with «IA» off. An Unreachable leaves the Model in
+    use, for the caller to try again."""
+    if not runs(suite):
+        return
+    suite.models()  # the engine answers
+    hardware, gpu = suite.hardware(), suite.gpu()
+    if not without_gpu(gpu) and not suite.engine_has(vendor(gpu)):
+        gpu = None  # it could not be given to the engine
+    declared, handed = last_choice(suite)
+    set_up(
+        suite,
+        gpu,
+        declared,
+        (handed or {}).get("model", ""),  # a pick the step has still to write stays
+        embeddings(suite),
+        offer(handed, hardware, gpu),
+    )
 
 
 def finish(context):

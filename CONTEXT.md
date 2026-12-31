@@ -66,7 +66,7 @@ JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_
 name, as JSON; `menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's
 theming takes them, as JSON; and
 `ia`, as JSON, once «IA»'s engine runs: the Model picked, what this server gives «IA» — its CPUs, the memory a Model may
-take, its graphics card — and «IA»'s shared destinations; empty with «IA» off. The wizard runs the steps twice, and
+take, its graphics card, the Model that a card new to the server could use (`offer`) — and «IA»'s shared destinations; empty with «IA» off. The wizard runs the steps twice, and
 hands over the last answer once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides Salud».
 The first of the two runs hands it over empty, so the welcome step (`0019-welcome`) waits for the second.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
@@ -169,7 +169,7 @@ The person who runs the install.
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
 backup are well, and offers a restart, unless another task has the suite already, or Nextcloud updates itself: AIO's
 page and this command leave that update to end for an hour. When the Entrance alone does not work it says that, and
-offers to start it again and nothing else. The night, the start without the server's graphics card,
+offers to start it again and nothing else. The night, the start without the server's graphics card, the one that gives «IA» a new card,
 this command, AIO's page and the installer's Upgrade have the suite one at a time, and whoever finds it taken is told by
 whom. With `destrabar` it cuts a night that hangs, which frees AIO's page and this command. After an
 Upgrade that left the suite down it first offers to go back: the whole data of the backup made just before it, together
@@ -376,8 +376,9 @@ E2B take its place, which the administrators are told: the old Model answers unt
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
 not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B. At each
 boot the server applies the same rule to the Model in use: when only a graphics card it lost could hold it, E2B takes its
-place, once downloaded and answering, and the administrators get one notification. A card that comes back changes
-nothing: an admin picks the Model again on «IA»'s page.
+place, once downloaded and answering, and the administrators get one notification. A card that is new to the server, or
+comes back, goes to the engine and the Speech model at that same boot, and the Model in use stays: when the card holds a
+larger one that «Revisar» would mark, the administrators get one notification, and an admin picks it on «IA»'s page.
 
 **«IA» contract** (contrato de «IA»):
 what the Suite app's step (`0021-ia`) writes into «IA»'s app config, for «IA»'s access rules, its admin page and Off-hours

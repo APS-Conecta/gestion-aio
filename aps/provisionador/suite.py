@@ -385,6 +385,7 @@ def total_memory():
 
 
 NVIDIA_DEVICE = Path("/dev/nvidia0")  # an NVIDIA GPU, once its driver is loaded
+RENDER_DEVICES = "/dev/dri"  # the kernel's folder of render devices
 DRM = Path("/sys/class/drm")  # the kernel's folder of GPUs
 PCI = Path("/sys/bus/pci/devices")  # the kernel's folder of the server's cards
 NVIDIA_PCI, AMD_PCI, INTEL_PCI = "0x10de", "0x1002", "0x8086"  # the PCI vendors
@@ -571,6 +572,8 @@ $docker = $di->get(\AIO\Docker\DockerActionManager::class);
 $fetcher = $di->get(\AIO\ContainerDefinitionFetcher::class);
 $in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
 $name = $in['container'];
+// what the mastercontainer's start tells AIO, which `docker exec` does not hear and AIO keeps in its settings
+putenv('NEXTCLOUD_ENABLE_DRI_DEVICE=' . (is_dir('/dev/dri') ? 'true' : 'false'));
 $id = 'nextcloud-aio-' . $name;
 $others = array_values(array_filter($config->aioCommunityContainers, fn($c) => $c !== '' && $c !== $name));
 if (in_array($name, $config->aioCommunityContainers, true)) {
@@ -612,6 +615,13 @@ foreach ([...$fetcher->GetContainerById($id)->dependsOn, $id] as $part) {
 # AIO's own stop, for whoever has the suite (Containers/mastercontainer/suite-back.sh), or a line that says who has it.
 STOP = """source /suite-back.sh && { take_suite now 'el instalador' || exit 0; } \\
   && php /var/www/docker-aio/php/src/Cron/StopContainers.php > /dev/null"""
+
+
+# Waits for nobody: a line that says who has the suite, or «held», and then the suite is this server's start's until its
+# stdin closes. The night's lock file is there before the night has the suite, and after a cut.
+TURN = """[ ! -f /mnt/docker-aio-config/data/daily_backup_running ] \\
+  || { echo 'Hay otra tarea en curso: la copia de seguridad y la actualización nocturnas.'; exit; }
+source /suite-back.sh && take_suite now 'el inicio del servidor' && echo held && exec cat"""
 
 
 # The containers AIO's page lists (all but its own helpers), with AIO's reading of their state: stopped, starting
@@ -1511,6 +1521,54 @@ class Suite:
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(5)
+
+    @contextlib.contextmanager
+    def turn(self):
+        """While the block runs, nobody else stops or starts the suite (Containers/mastercontainer/suite-back.sh), unless
+        the block replaces the mastercontainer; Unreachable, with who has it, while another task does or a night has still
+        to go on."""
+        with subprocess.Popen(
+            [*exec_prefix(MASTERCONTAINER, True), "bash", "-c", TURN],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as holder:
+            if (said := holder.stdout.readline().strip()) != "held":
+                raise Unreachable(said or SUITE_DOWN)
+            yield
+
+    @staticmethod
+    def _inspected(container, asked):
+        return host(
+            "docker",
+            "container",
+            "inspect",
+            "--format",
+            asked,
+            container,
+            failed=SUITE_DOWN,
+        ).split()
+
+    def engine_has(self, vendor):
+        """Whether AIO made the engine's container with the server's card of that vendor."""
+        asked = (
+            "{{range .HostConfig.DeviceRequests}}{{println .Driver}}{{end}}"
+            "{{range .HostConfig.Devices}}{{println .PathOnHost}}{{end}}"
+        )
+        given = "nvidia" if vendor == "nvidia" else RENDER_DEVICES
+        return given in self._inspected(OLLAMA, asked)
+
+    def aio_has_devices(self):
+        """Whether the mastercontainer was made with the folder of render devices, which AIO gives an AMD or Intel card
+        by."""
+        asked = "{{range .Mounts}}{{println .Destination}}{{end}}"
+        return RENDER_DEVICES in self._inspected(MASTERCONTAINER, asked)
+
+    @staticmethod
+    def remake_aio(how):
+        """The mastercontainer made again with the render devices ("card"), the one before in its place once more
+        ("back"), or that one gone when all went well, a cut mended ("settle"), as the bundle's start does each."""
+        host("bash", str(START), how, failed=AIO_FAILED, timeout=20 * 60)
 
     def _switch_container(self, container, on, **settings):
         """SWITCH_CONTAINER's run for one of «IA»'s community containers, with the settings it takes."""
