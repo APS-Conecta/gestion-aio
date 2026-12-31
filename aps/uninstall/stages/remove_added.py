@@ -36,7 +36,12 @@ def run(work):
     now, work.last, work.needed = going
     work.going = (work.going or set()) | now
     work.unused = not stays
-    if stays and names.CARD_RUNTIME in record and names.CARD_TOOLKIT in now:
+    # with a toolkit of the record that stays, or that somebody put back since, the runtime stays too
+    if (
+        stays
+        and names.CARD_RUNTIME in record
+        and names.CARD_TOOLKIT not in added.here(work.installed) - now
+    ):
         work.attempt(added.RUNTIME, added.remove_runtime, record[names.CARD_RUNTIME])
     if now:
         work.say(f"Quitando {', '.join(sorted(now))}.")

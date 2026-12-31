@@ -510,6 +510,28 @@ class OnDebian(Nvidia):
                 self.assertIn("«IA» usa el procesador", self.log()[-1])
                 self.assertEqual(self.everything_there(), before)
 
+    def test_a_second_try_takes_back_what_the_first_could_not(self):
+        before = self.everything_there()
+        self.has(fails=["nvidia-ctk", "apt-get purge", " purge "])
+        self.accept()
+        self.assertIn("Tampoco se pudo quitar todo", self.card()["text"])
+        self.assertIn("nvidia-kernel-dkms", self.record())
+        self.has(fails=["nvidia-ctk"])
+        self.assertEqual(self.accept()[0], 202)
+        self.assertEqual(self.everything_there(), before)
+        self.assertIn(nvidia.FAILED.format(nvidia.NO_RUNTIME), self.card()["text"])
+
+    def test_a_second_try_starts_what_ran_before_docker_failed_to_restart(self):
+        (self.dir / "nouveau").unlink()
+        ran = self.server_now()["running"]
+        self.has(fails=["systemctl restart docker", "docker start", " purge "])
+        self.accept()
+        self.assertIn("Tampoco se pudo quitar todo", self.card()["text"])
+        self.has(fails=[], running=[])  # what a Docker that did not start leaves
+        self.accept()
+        self.assertEqual(self.log()[-1], nvidia.READY)
+        self.assertEqual(sorted(self.server_now()["running"]), sorted(ran))
+
     def test_a_kernel_that_is_not_the_systems_last_asks_for_its_update_and_none_is_brought(
         self,
     ):
@@ -583,6 +605,20 @@ class OnDebian(Nvidia):
         self.assertNotIn("nvidia-kernel-dkms", self.record())
         self.assertNotIn(nvidia.COMPONENTS, self.record())
         self.assertIn("nvidia-container-toolkit", self.record())
+
+    def test_a_card_that_only_docker_does_not_know_gets_its_runtime_and_no_package(
+        self,
+    ):
+        (self.dir / "loaded").write_text("NVRM version: x  580.95.05  R", "ascii")
+        (self.dir / "nvidia0").touch()
+        (self.dir / "bin/nvidia-ctk").symlink_to(self.dir / "bin/command")
+        self.has(packages=["qrencode", *TOOLKIT])
+        self.assertIn("le falta que Docker la conozca", self.card()["text"])
+        self.accept()
+        self.assertEqual(
+            self.record(),
+            {"docker": "present", "qrencode": "added", nvidia.RUNTIME: "added"},
+        )
 
     def test_docker_settings_made_for_the_card_go_when_it_fails(self):
         nvidia.DAEMON.unlink()

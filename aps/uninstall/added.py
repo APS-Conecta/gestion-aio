@@ -44,6 +44,7 @@ KEY_USED = "Otra lista de paquetes de este servidor la usa, así que se dejó."
 MEMBERS = "Alguien le agregó cuentas, así que se dejó."
 GROUP = "El grupo {}"
 RUNTIME = "La tarjeta NVIDIA en la configuración de Docker"
+RUNTIME_USED = "Otros programas la usan, así que se dejó: {}."
 FOR_THE_CARD = "Quedan paquetes que vienen de ahí, así que se dejó."
 
 
@@ -201,17 +202,20 @@ def why_docker_stays(record, alone=False):
 
 
 def with_the_card():
-    """The containers that are not the suite's and that Docker gives the card to."""
+    """The containers that are not the suite's and that Docker gives the card to: by its runtime, or by a request that
+    names NVIDIA or, as `--gpus` does, only a `gpu`."""
     asks = "{{.HostConfig.Runtime}} {{.HostConfig.DeviceRequests}}"
     return [
         name
         for name in machine.listed("ps", "--all", "--format", "{{.Names}}")
         if name not in names.CONTAINERS
-        and "nvidia" in machine.docker("inspect", "--format", asks, name)
+        and re.search("nvidia|gpu", machine.docker("inspect", "--format", asks, name))
     ]
 
 
 def remove_runtime(state):
+    if users := with_the_card():
+        raise machine.Spared(RUNTIME_USED.format(", ".join(users)))
     runtime.remove(state, names.DOCKER_SETTINGS)
     # Docker reads its runtimes again without stopping anything
     suite.host("systemctl", "reload", "docker", failed=machine.SILENT)

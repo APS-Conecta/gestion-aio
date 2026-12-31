@@ -240,7 +240,8 @@ DOCKER_GROUP = "docker"
 DOCKER_SETTINGS = DOCKER_FOLDERS[1] / "daemon.json"
 
 # What the wizard added for an NVIDIA card and is no package (provisionador/nvidia.py), by its line in the Installed record:
-# the files, a list before the key that it names, and the runtime in Docker's settings, which goes with the toolkit.
+# the files, a list before the key that it names, and the runtime in Docker's settings, which stays while a toolkit that
+# the record names does.
 CARD_FILES = {
     "nvidia-components": (APT / "sources.list.d/aps-nvidia-driver.sources",),
     "nvidia-source": (

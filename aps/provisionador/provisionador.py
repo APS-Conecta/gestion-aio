@@ -1088,7 +1088,13 @@ class Provisionador(page.Page):
                     "error": offered["text"] if offered else nvidia.NOT_OFFERED
                 }
             with self.state.change() as s:
-                s["nvidia"] = {"status": "installing", "log": card.get("log", [])}
+                # what an earlier try could not take back is this one's to take back
+                s["nvidia"] = {
+                    "status": "installing",
+                    "log": card.get("log", []),
+                    "added": card.get("added", {}),
+                    "ran": card.get("ran", []),
+                }
             self.run_card(nvidia.BEGUN)
         return 202, {}
 
