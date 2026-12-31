@@ -18,7 +18,6 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
 import added
 import machine
 import names
-import nvidia
 import run
 import test_delete
 import test_removal
@@ -502,16 +501,21 @@ class Card(Added):
             f"docker=present\n{self.DRIVER}=card\n{self.TOOLKIT}=card\nlibnvidia-container1=added\n"
             "nvidia-firmware-595-server-595.112.13=added\nnvidia-source=added\nnvidia-runtime=added\n",
         )
-        for patch in (
-            mock.patch.object(nvidia, "APT", self.dir / "apt"),
-            mock.patch.object(nvidia, "DAEMON", self.dir / "etc/docker/daemon.json"),
-        ):
-            patch.start()
-            self.addCleanup(patch.stop)
+        self.settings = self.dir / "etc/docker/daemon.json"
+        self.lists = [
+            self.dir / "apt" / path.relative_to("/etc/apt")
+            for path in names.CARD_FILES["nvidia-source"]
+        ]
+        patch = mock.patch.multiple(
+            names,
+            DOCKER_SETTINGS=self.settings,
+            CARD_FILES={"nvidia-source": self.lists},
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
         settings = {"log-driver": "local", "runtimes": {"nvidia": {}, "otro": {}}}
         self.write("etc/docker/daemon.json", json.dumps(settings))
-        self.files = nvidia.files()[nvidia.SOURCE]
-        for file in self.files:
+        for file in self.lists:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.touch()
 
@@ -520,9 +524,9 @@ class Card(Added):
         gone = {name for name in self.there() if "nvidia" in name}
         self.assertEqual(gone, {"linux-modules-nvidia-470-6.8.0-170-generic"})
         self.assertIn("dkms", self.there())
-        self.assertFalse([file for file in self.files if file.exists()])
+        self.assertFalse([file for file in self.lists if file.exists()])
         self.assertEqual(
-            json.loads(nvidia.DAEMON.read_text("utf-8")),
+            json.loads(self.settings.read_text("utf-8")),
             {"log-driver": "local", "runtimes": {"otro": {}}},
         )
         self.assertIn("systemctl reload docker", self.calls())
@@ -536,8 +540,8 @@ class Card(Added):
         report = self.remove() and self.report()["file"]
         self.assertLessEqual({*self.card, "libnvidia-container1"}, self.there())
         self.assertIn(f"{self.TOOLKIT} (lo necesita inventario)", report)
-        self.assertTrue(all(file.exists() for file in self.files))
-        self.assertIn("nvidia", nvidia.DAEMON.read_text("utf-8"))
+        self.assertTrue(all(file.exists() for file in self.lists))
+        self.assertIn("nvidia", self.settings.read_text("utf-8"))
         self.assertNotIn("No se quitó", report)
 
 

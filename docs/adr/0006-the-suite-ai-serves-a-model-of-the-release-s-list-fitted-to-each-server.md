@@ -6,7 +6,7 @@
 # 6. The Suite AI serves a Model of the release's list, fitted to each server
 
 Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375) and
-2026-12-31 (spec APS-Conecta/ia#309, tickets #773 and #774). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
+2026-12-31 (spec APS-Conecta/ia#309, tickets #773, #774 and #775). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
 [ADR 0002](0002-the-suite-ai-s-model-is-gemma4-e2b.md); amends [ADR 0005](0005-our-apps-reach-the-model-only-through-nextclouds-ai-layer.md).
 
 ## Context
@@ -88,7 +88,17 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   memory and says so in the log at «Listo». A GPU that Ollama cannot use never stops «IA»: a Model fitted to the GPU
   alone that Ollama leaves on the processor, or that does not answer, gives way to the Model in use when the processor
   can run it, also off the list (#515), and otherwise to the one preselected there, and the log says why. «Revisar» marks AMD and
-  Intel «sin probar» until a real card has run it, and names an NVIDIA card that lacks its driver or its toolkit.
+  Intel «sin probar» until a real card has run it.
+- Of an NVIDIA card that lacks its driver or its toolkit, «Revisar» says what is missing and, before «Instalar», offers
+  to install it (#775). Accepted, the wizard takes the driver from the system's repositories, in its server variant
+  without a desktop, and the toolkit from NVIDIA's, whose key comes with the release; where another driver holds the
+  card it asks for a restart of the server, and goes on after it. Refused or never answered, nothing changes, and
+  «Instalar» waits for no restart: «IA» uses the processor. A failure takes back what was added and the log says why.
+  With Secure Boot on it explains the steps and installs nothing. It makes no offer where the driver would be older than
+  550, the oldest the engine works with: Debian 12 and earlier. It comes before «Instalar» so that the Model is chosen
+  with the card in sight, for a Model in use never changes by itself. Docker restarts for it only when the driver
+  answers without a restart of the server; the offer names the other programs' containers that stop meanwhile, and those
+  that ran run after it.
 - A server that loses its card does not wait for an upgrade: at each boot the unit `aps-model.service` runs the installed
   Provisionador's `fit-model`, which hands the server as it is to the Suite app's step, and that step applies its rule to
   the Model in use (#516). E2B takes the place of one that

@@ -237,5 +237,19 @@ APT = Path("/etc/apt")
 DOCKER_SOURCE = APT / "sources.list.d/docker.sources"
 DOCKER_KEY = APT / "keyrings/docker.asc"
 DOCKER_GROUP = "docker"
+DOCKER_SETTINGS = DOCKER_FOLDERS[1] / "daemon.json"
+
+# What the wizard added for an NVIDIA card and is no package (provisionador/nvidia.py), by its line in the Installed record:
+# the files, a list before the key that it names, and the runtime in Docker's settings, which goes with the toolkit.
+CARD_FILES = {
+    "nvidia-components": (APT / "sources.list.d/aps-nvidia-driver.sources",),
+    "nvidia-source": (
+        APT / "sources.list.d/aps-nvidia-toolkit.sources",
+        APT / "preferences.d/aps-nvidia-toolkit",
+        APT / "keyrings/aps-nvidia-toolkit.asc",
+    ),
+}
+CARD_RUNTIME = "nvidia-runtime"
+CARD_TOOLKIT = "nvidia-container-toolkit"
 # The folders of what is kept, which go only once they are empty.
 EMPTIED = (Path(BACKUP_FOLDER), Path(suite.MOUNTS))

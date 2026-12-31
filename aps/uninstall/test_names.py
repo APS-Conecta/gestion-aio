@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
 import names
+import nvidia
 from stages import set_aside
 
 OUR_IMAGES = "ghcr.io/aps-conecta/gestion-"
@@ -133,6 +134,12 @@ class Lists(unittest.TestCase):
         for name in ("contrasenas.txt", "first-passwords.json", "name-service.json"):
             self.assertIn(name, self.code("HEAD"))
             self.assertIn(name, secrets)
+
+    def test_what_the_wizard_adds_for_an_nvidia_card(self):
+        self.assertEqual(names.CARD_FILES, nvidia.files())
+        self.assertEqual(names.CARD_RUNTIME, nvidia.RUNTIME)
+        self.assertEqual((names.CARD_TOOLKIT,), nvidia.TOOLKIT)
+        self.assertEqual(names.DOCKER_SETTINGS, nvidia.DAEMON)
 
     def test_the_mark_of_a_whole_export_is_aios(self):
         start = (REPO / "Containers/postgresql/start.sh").read_text(encoding="utf-8")

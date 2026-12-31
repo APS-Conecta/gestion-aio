@@ -1,0 +1,1 @@
+Administración: Si el servidor tiene una tarjeta NVIDIA sin su controlador o sin el NVIDIA Container Toolkit, el asistente dice qué falta y ofrece instalarlo antes de «Instalar». Si no lo aceptas, nada cambia y «IA» usa el procesador.

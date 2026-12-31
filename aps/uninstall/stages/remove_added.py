@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Removes what the one command added to the server besides the suite (added.py): Docker, when nobody else uses it, with
-its source, its folders and its group, and each package that nothing else needs. Those the page runs on go once it ended
+its source, its folders and its group, what the wizard added for an NVIDIA card, unless another program's container has
+the card, and each package that nothing else needs. Those the page runs on go once it ended
 (packages.sh)."""
 
 import added
@@ -35,6 +36,8 @@ def run(work):
     now, work.last, work.needed = going
     work.going = (work.going or set()) | now
     work.unused = not stays
+    if stays and names.CARD_RUNTIME in record and names.CARD_TOOLKIT in now:
+        work.attempt(added.RUNTIME, added.remove_runtime, record[names.CARD_RUNTIME])
     if now:
         work.say(f"Quitando {', '.join(sorted(now))}.")
         work.remember()
@@ -42,6 +45,8 @@ def run(work):
         if added.PACKAGES not in work.stayed:
             work.purged |= now
             work.remember()
+    for thing, remove in added.card_files(record).items():
+        work.attempt(thing, remove)
     if not stays and not added.here(record) & {*names.DOCKER_PACKAGES}:
         work.docker = ""
         for thing, remove in added.with_docker(record).items():
