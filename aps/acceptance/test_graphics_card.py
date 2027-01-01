@@ -134,10 +134,7 @@ class TheDriverGoesOrStays(unittest.TestCase):
                 {"nouveau": {"built": True, "blacklisted": False}},
                 "nouveau would take the card",
             ),
-            (
-                {"offered": [], "refused": "no hay."},
-                "the repositories have none for this card and kernel: no hay.",
-            ),
+            ({"offered": [], "refused": "there is none"}, "there is none"),
         ):
             with self.subTest(facts):
                 self.assertEqual(self.stays(**facts), why)
@@ -154,10 +151,10 @@ class TheDriverGoesOrStays(unittest.TestCase):
                 secure_boot=True,
                 nouveau={"built": False, "blacklisted": False},
                 offered=[],
-                refused="no hay.",
+                refused="there is none",
             ),
             "the driver came from nobody knows where; Secure Boot is on; nouveau is not built for this kernel and not "
-            "blacklisted; the repositories have no driver: no hay.",
+            "blacklisted; there is none",
         )
 
 
@@ -185,7 +182,7 @@ class Machine:
     def apt_get(self, *words, failed, **_):
         self.run("apt-get", *words, failed=failed)
         if words[0] == "purge":
-            self.has -= {"toolkit"} if words[1] == TOOLKIT else {"driver"}
+            self.has -= {"toolkit"} if words[-1] == TOOLKIT else {"driver"}
 
     def installed(self, toolkit):
         name, kind = (TOOLKIT, "toolkit") if toolkit else (DRIVER, "driver")
@@ -196,6 +193,7 @@ class Machine:
 
 
 TOOLKIT, DRIVER = "nvidia-container-toolkit", "nvidia-utils-590"
+PURGE = "apt-get purge --allow-change-held-packages"  # the image holds its driver's
 
 
 class TakeOut(unittest.TestCase):
@@ -246,7 +244,7 @@ class TakeOut(unittest.TestCase):
         )
         self.assertEqual(self.lists, ["ubuntu.sources"])
         ran = machine.ran
-        self.assertLess(ran.index("rmmod nvidia"), ran.index(f"apt-get purge {DRIVER}"))
+        self.assertLess(ran.index("rmmod nvidia"), ran.index(f"{PURGE} {DRIVER}"))
         self.assertEqual(ran[-1], "systemctl restart docker")
 
     def test_a_driver_that_cannot_be_unloaded_is_put_back_and_only_the_toolkit_goes(
@@ -298,8 +296,8 @@ class TakeOut(unittest.TestCase):
 
     def test_a_removal_that_fails_half_way_is_red_and_says_what_is_left(self):
         for refused in (
-            f"apt-get purge {DRIVER}",
-            f"apt-get purge {TOOLKIT}",
+            f"{PURGE} {DRIVER}",
+            f"{PURGE} {TOOLKIT}",
             "systemctl restart docker",
         ):
             with self.subTest(refused):
@@ -307,6 +305,27 @@ class TakeOut(unittest.TestCase):
                 self.assertEqual((code, taken), (1, None))
                 self.assertIn("the removal failed: ", said[-2])
                 self.assertIn("left on the machine: ", said[-1])
+
+
+NONE = "the wizard finds none in the repositories for this card and kernel"
+# dpkg's list of packages, and what apt says that purging the driver's takes.
+STATUS = """Package: nvidia-utils-590
+Status: hold ok installed
+
+Package: linux-image-6.17
+Status: hold ok installed
+
+Package: libnvidia-cfg1-590
+Status: hold ok installed
+
+Package: nvidia-utils-590-doc
+Status: install ok installed
+"""
+PURGED = """The following packages will be REMOVED:
+  libnvidia-cfg1-590* nvidia-utils-590*
+Purg nvidia-utils-590 [590.48.01]
+Purg libnvidia-cfg1-590:amd64 [590.48.01]
+"""
 
 
 class TheMachineIsRead(unittest.TestCase):
@@ -317,11 +336,14 @@ class TheMachineIsRead(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         (self.folder / "daemon.json").write_text("{}")
+        (self.folder / "status").write_text(STATUS)
         self.says = {"dpkg-query": "bash installed\n", "docker": '{"runc":{}}'}
         self.refuses, self.found, self.apt, self.ran = set(), set(), [], []
         nvidia = take_out.nvidia
         for patch in (
-            mock.patch.multiple(take_out, host=self.host, CDI=()),
+            mock.patch.multiple(
+                take_out, host=self.host, CDI=(), STATUS=self.folder / "status"
+            ),
             mock.patch.multiple(
                 nvidia,
                 DAEMON=self.folder / "daemon.json",
@@ -329,7 +351,7 @@ class TheMachineIsRead(unittest.TestCase):
                 NOUVEAU=self.folder / "nouveau",
                 APT=self.folder / "apt",
                 run=self.run_command,
-                apt_get=lambda *words, failed: self.apt.append(words),
+                apt_get=self.apt_get,
             ),
             mock.patch.object(
                 take_out.shutil,
@@ -349,6 +371,12 @@ class TheMachineIsRead(unittest.TestCase):
         self.ran.append(command)
         if command[0] == "python3":
             subprocess.run(command, check=True)
+
+    def apt_get(self, *words, failed):
+        self.apt.append(words)
+        if {*words} & self.refuses:
+            raise take_out.Unreachable(failed)
+        return PURGED if "-s" in words else ""
 
     def has(self, *names):
         self.says["dpkg-query"] = "".join(f"{name} installed\n" for name in names)
@@ -404,10 +432,13 @@ class TheMachineIsRead(unittest.TestCase):
                 self.assertIs(self.facts()["nouveau"]["built"], built)
 
     def offered(self, brought=(), refused="", distribution="ubuntu"):
-        """The driver offered and what apt did, when the tool that finds it brings those packages."""
+        """The driver offered and what apt did, when the tool that finds it brings those packages. `self.read` is the
+        list of packages that the wizard's reading had before it."""
 
         def driver():
             yield [take_out.FINDER]
+            settings = Path(os.environ["APT_CONFIG"]).read_text()
+            self.read = Path(settings.split('"')[1]).read_text()
             if refused:
                 raise take_out.Unreachable(refused)
             yield ["a", "b"]
@@ -419,24 +450,50 @@ class TheMachineIsRead(unittest.TestCase):
             ubuntu_driver=driver,
             simulated=lambda _: (list(brought), []),
         ):
-            return take_out.offered(), self.apt
+            found = take_out.offered()
+        self.assertNotIn("APT_CONFIG", os.environ)
+        return found, self.apt
 
     def test_the_wizard_s_driver_is_found_and_the_tool_that_finds_it_goes(self):
         finder = take_out.FINDER
         came_and_went = [
             ("install", "--no-install-recommends", finder),
+            ("purge", "--allow-change-held-packages", "-s"),
             ("purge", finder, "dep"),
         ]
         self.assertEqual(
             self.offered([finder, "dep"]), ((["a", "b"], ""), came_and_went)
         )
+        none = take_out.nvidia.NO_DRIVER
         self.assertEqual(
-            self.offered([finder, "dep"], refused="no hay."),
-            (([], "no hay."), came_and_went),
+            self.offered([finder, "dep"], refused=none),
+            (([], f"{NONE}: {none}"), came_and_went),
         )
 
+    def test_the_repositories_are_read_as_if_the_machine_had_no_driver(self):
+        self.has("nvidia-utils-590", "libnvidia-cfg1-590:amd64", "linux-image-6.17")
+        _, [simulation] = self.offered()
+        self.assertEqual(simulation[-2:], ("nvidia-utils-590", "libnvidia-cfg1-590:amd64"))  # fmt: skip
+        self.assertEqual(
+            self.read,
+            "Package: linux-image-6.17\nStatus: hold ok installed\n\n"
+            "Package: nvidia-utils-590-doc\nStatus: install ok installed\n",
+        )
+        self.assertEqual((self.folder / "status").read_text(), STATUS)
+
+    def test_a_refusal_of_apt_is_not_told_as_repositories_that_have_none(self):
+        finder, silent = take_out.FINDER, ([], take_out.NO_ANSWER)
+        self.assertEqual(self.offered(refused=take_out.nvidia.NOT_FOUND)[0], silent)
+        for refused in ("-s", "install"):
+            with self.subTest(refused):
+                self.refuses = {refused}
+                found, apt = self.offered([finder])
+                self.assertEqual((found, apt[-1]), (silent, ("purge", finder)))
+
     def test_apt_is_not_asked_for_a_tool_that_was_there_or_outside_ubuntu(self):
-        self.assertEqual(self.offered(), ((["a", "b"], ""), []))
+        found, [simulation] = self.offered()
+        self.assertEqual((found, simulation[0]), ((["a", "b"], ""), "purge"))
+        self.assertIn("-s", simulation)
         self.assertEqual(
             self.offered([take_out.FINDER], distribution="debian"),
             (([], "this test reads Ubuntu's alone"), []),

@@ -26,6 +26,8 @@ DRIVER = re.compile(r".*nvidia|cuda-drivers")
 UNINSTALL = "nvidia-uninstall"  # which NVIDIA's own installer leaves
 FINDER = "ubuntu-drivers-common"  # Ubuntu's tool, which the wizard installs to find the card's driver
 NO_LIST = "the packages could not be listed"
+NO_ANSWER = "apt did not say what the repositories have: its reason is in the log"
+STATUS = Path("/var/lib/dpkg/status")  # dpkg's list of packages, which apt reads
 CDI = (
     "/etc/cdi",
     "/var/run/cdi",
