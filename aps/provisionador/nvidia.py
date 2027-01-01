@@ -334,10 +334,10 @@ def is_kernel(package):
 
 
 def simulated(packages):
-    """What apt would bring for those packages, and what it would remove."""
-    said = apt_get(
-        "-s", "install", "--no-install-recommends", *packages, failed=NOT_FOUND
-    )
+    """What apt would bring for those packages, and what it would remove. One that is there stays at its version: with
+    the kernel's headers Ubuntu's apt would upgrade the kernel too."""
+    options = ("-s", "install", "--no-install-recommends", "--no-upgrade")
+    said = apt_get(*options, *packages, failed=NOT_FOUND)
     rows = [line.split() for line in said.splitlines()]
     # a package that is only upgraded has its present version in brackets
     new = [row[1] for row in rows if row[:1] == ["Inst"] and row[2][:1] != "["]

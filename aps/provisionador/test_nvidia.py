@@ -113,6 +113,8 @@ elif name == "apt-get" and "install" in args:
     new = []
     while asked:
         package = asked.pop()
+        if package in held["behind"] and "--no-upgrade" not in args:
+            asked += archive[package][2]
         if package not in packages and package not in new:
             new.append(package)
             asked += archive[package][2]
@@ -229,6 +231,7 @@ class Nvidia(InstallTest):
             "runtimes": {},
             "fails": [],
             "conflicts": [],
+            "behind": [],
             "dead": False,
         }
         for patch in (
@@ -659,6 +662,18 @@ class OnUbuntu(Nvidia):
         self.assertEqual(record["nvidia-dkms-595-server-open"], "card")
         self.assertEqual(record["linux-headers-6.8.0-155-generic"], "card")
         self.assertNotIn("linux-image-6.8.0-163-generic", record)
+
+    def test_headers_that_are_there_stay_and_bring_no_newer_kernel(self):
+        """Ubuntu's apt upgrades the kernel's package along with that of its headers, as both are of one source."""
+        archive, image = {**ARCHIVE["ubuntu"]}, "linux-image-6.8.0-163-generic"
+        here = ["linux-headers-6.8.0-155-generic", "linux-headers-generic"]
+        for name in ("linux-modules-nvidia-595-server-open-generic", here[1]):
+            archive[name] = ("6.8.0-163.1", "main", [image])
+        self.has(archive=archive, packages=["qrencode", *here], behind=here[1:])
+        self.accept()
+        record = self.record()
+        self.assertEqual(record["nvidia-dkms-595-server-open"], "card")
+        self.assertFalse({*here, image} & {*record})
 
     def test_a_card_that_ubuntu_has_no_driver_for_takes_everything_back(self):
         self.has(told="nvidia-driver-390, (kernel modules provided by nvidia-dkms-390)")
