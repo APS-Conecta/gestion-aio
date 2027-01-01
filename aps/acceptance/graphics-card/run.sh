@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A release's test on a real graphics card (#771), on GitHub's machine that has one: installs the published version
-# straight on it with the one command, as a centre does, then asks «IA» about a document with the whole card and with
-# 8 GB of it (asks.py). What it finds is in $RUNNER_TEMP/graphics-card.txt too, for say.py.
+# straight on it with the one command, as a centre does, once the driver and toolkit it comes with are out for the
+# wizard to install (take_out.py), then asks «IA» about a document with the whole card and with 8 GB of it (asks.py).
+# What it finds is in $RUNNER_TEMP/graphics-card.txt too, for say.py.
 # A release's own name service asks for APS's token, which this machine never gets: once installed, the server takes a
 # test build's, which claims a centre's name with none, and Let's Encrypt's staging service, as run.sh's own_services
 # does. The name is released at the end with the server's own credential.
@@ -58,6 +59,11 @@ python3 -m venv "$RUNNER_TEMP/browser"
 "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.64.1
 "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium > /dev/null
 export PATH="$RUNNER_TEMP/browser/bin:$PATH"
+
+stage="taking out the card's driver and toolkit"
+sudo env RUNNER_TEMP="$RUNNER_TEMP" python3 -B aps/acceptance/graphics-card/take_out.py "$work/taken"
+TAKEN="$(sudo cat "$work/taken")"
+export TAKEN
 
 # What the acceptance run's checks take from their run (aps/acceptance/run.sh), with this machine as the server.
 # The operator is root here: under this machine's umask only root reads what the one command installs.
