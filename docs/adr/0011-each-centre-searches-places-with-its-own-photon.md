@@ -37,9 +37,9 @@ neighbour's name or address, so it should not leave the centre with every key.
   between 08:00 and 10:00 UTC, at an hour drawn at random, and every hour while it has none. The suite's own night,
   which stops the containers, begins at 06:00 UTC by default, so with that hour the two don't meet. It asks our registry
   with an anonymous token and sends nothing of the centre. It unpacks the database beside the one in use as it arrives,
-  so the disk holds two at most, and checks the layer's digest before it uses it. It downloads nothing while the disk has
-  less free than the unpacked database takes and 5 GB for the rest of the server: the log says so and the next look
-  decides again. Two open at once don't fit under the
+  so the disk holds two at most, and checks the layer's digest before it uses it. Unpacked, a database takes 1.55 times
+  its packed size: with less free than twice that size and 5 GB for the rest of the server it downloads nothing, the log
+  says so and the next look decides again. Two open at once don't fit under the
   ceiling: it stops Photon, starts it on the newest database that opens and deletes the others. A download that fails
   changes nothing, and a database that does not open is deleted and the one before it goes on.
 - **It runs without root or capabilities, on a read-only root, under a ceiling of 640 MiB**, with a Java heap of 320 MiB.

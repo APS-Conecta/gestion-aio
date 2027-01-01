@@ -11,7 +11,6 @@ import functools
 import hashlib
 import http.server
 import json
-import math
 import subprocess
 import sys
 import tempfile
@@ -425,7 +424,7 @@ class Renewal(Registry):
     def test_without_room_on_the_disk_nothing_is_downloaded_until_there_is(self):
         what = ("--raw", f"{self.registry}/chile")
         [layer] = json.loads(docker("buildx", "imagetools", "inspect", *what))["layers"]
-        needed = math.ceil(layer["size"] * 1.6 + 5 * 10**9)
+        needed = layer["size"] * 2 + 5 * 10**9
         server = self.serve(prepared(self.addCleanup), NIGHT + FULL.format(needed))
         self.assertKept(server, "GB free of the 5.00 it needs")
         self.assertFalse([path for path, _ in self.ghcr.asked if "blobs" in path])

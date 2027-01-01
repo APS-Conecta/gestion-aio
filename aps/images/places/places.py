@@ -36,8 +36,8 @@ MANIFEST = (
 )
 NOT_READY = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 OPENING = 180  # seconds for Photon to answer; with all of Chile it takes 8
-# times its packed size that a database takes: 1.55 on 2027-01-01, 984 MB of 637
-UNPACKED = 1.6
+# times its packed size to have free for a database; it took 1.55 on 2026-12-27, 984 MB of 637
+UNPACKED = 2
 # bytes left for the rest of the server, as many as the installer asks for a backup (MIN_BACKUP_GB, install.sh)
 SPARE = 5 * 10**9
 HOUR = 3600
