@@ -13,5 +13,5 @@
   {"id": "estadistica", "name": "Estadística", "source": "own", "repo": "APS-Conecta/estadistica", "tag": "v0.7.0", "optional": true, "summary": "Planillas REM del establecimiento y avance de sus Metas Sanitarias, solo con las cifras de este centro."},
   {"id": "totem", "name": "Tótem", "source": "own", "repo": "APS-Conecta/totem", "tag": "v0.8.0", "optional": true, "summary": "Turnos de atención en la sala de espera: el paciente toma su turno y la pantalla lo llama."},
   {"id": "recursos_humanos", "name": "Recursos Humanos", "source": "own", "repo": "APS-Conecta/recursos-humanos", "tag": "v0.4.0", "optional": true, "summary": "Feriado legal, días administrativos y permisos del personal del establecimiento, con su registro oficial."},
-  {"id": "ia", "name": "IA", "source": "own", "repo": "APS-Conecta/ia", "tag": "v0.4.0", "ai": true}
+  {"id": "ia", "name": "IA", "source": "own", "repo": "APS-Conecta/ia", "tag": "v0.5.0", "ai": true}
 ]

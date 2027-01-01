@@ -6,7 +6,7 @@ operator ticked on «Revisar», and «IA» when the operator chose it, which its
 while no other optional app is enabled (own and fork) or installed (store), nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
 App release whose tag aps/pins.json pins. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
-«Inicio» once IntraVox loaded it. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
+«Inicio» once IntraVox loaded it. «IA», whose link a plain staff member does not have, opens so for a jefatura. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
 API v1 shows in the Record sheet in Unidades/Recursos Humanos within 90 s, which the image's background-job worker
 for the app's rewrite job takes, not the cron of every 5 minutes. With «Estadística» ticked, its settings answer
 SOME's jefatura and the Director/a, and not the staff member. With «Tótem» ticked, it holds its starting set: a unidad
@@ -59,6 +59,7 @@ SCREENS = {
 }
 NAVIGATION = "/ocs/v2.php/core/navigation/apps?format=json"  # the app menu's links, as Nextcloud gives a person them
 USER = "apps-prueba"
+JEFATURA = "apps-jefatura"  # who opens «IA»
 ADMIN = "apps-admin"
 
 listed = json.loads(occ("app:list --output=json"))
@@ -175,14 +176,39 @@ if "recursos_humanos" in ticked:
     else:
         print("the Record sheet shows a change within 90 s")
 
+
+def links_of(user, password):
+    """The app menu's links for that person, by app."""
+    status, body = as_person(user, password, "GET", f"{suite}{NAVIGATION}")
+    print(f"the app menu answered {status} to {user}")
+    return (
+        {entry["id"]: entry["href"] for entry in json.loads(body)["ocs"]["data"]}
+        if status == 200
+        else {}
+    )
+
+
+def opens(page, user, links, app):
+    """The app opens for that person from its link in the app menu."""
+    role, name = SCREENS[app]
+    try:
+        page.goto(f"{suite}{links[app]}")
+        loaded(page, role, name)
+    except KeyError:
+        wrong.append(f"{app} has no link in the app menu for {user}")
+    except Error as failure:
+        wrong.append(
+            f"{app} does not show its {role} «{name}» for {user}: {failure.message.splitlines()[0]}"
+        )
+    else:
+        print(
+            f"{app} opens from the app menu on its main page for {user}, showing its {role} «{name}»"
+        )
+
+
 # staff, as the people step makes them
 password = person(USER, "Prueba Aplicaciones", teams.STAFF)
-status, body = as_person(USER, password, "GET", f"{suite}{NAVIGATION}")
-links = (
-    {entry["id"]: entry["href"] for entry in json.loads(body)["ocs"]["data"]}
-    if status == 200
-    else {}
-)
+links = links_of(USER, password)
 refused, _ = as_person(
     USER,
     password,
@@ -193,23 +219,9 @@ if refused != 403:
     wrong.append(f"{suite_app} answered {USER}, a staff member, {refused}, not 403")
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
-    for app in (app for app in apps.PINNED if app["id"] in SCREENS and wanted(app)):
-        role, name = SCREENS[app["id"]]
-        try:
-            page.goto(f"{suite}{links[app['id']]}")
-            loaded(page, role, name)
-        except KeyError:
-            wrong.append(
-                f"{app['id']} has no link in the app menu for {USER} (it answered {status})"
-            )
-        except Error as failure:
-            wrong.append(
-                f"{app['id']} does not show its {role} «{name}» for {USER}: {failure.message.splitlines()[0]}"
-            )
-        else:
-            print(
-                f"{app['id']} opens from the app menu on its main page for {USER}, showing its {role} «{name}»"
-            )
+    for app in apps.PINNED:
+        if app["id"] in SCREENS and app is not apps.IA and wanted(app):
+            opens(page, USER, links, app["id"])
     page.goto(suite)  # «Inicio», where every login lands
     try:
         loaded(page, *SCREENS["intravox"])
@@ -223,6 +235,10 @@ with chromium() as browser:
         )
     else:
         print(f"the custom menu opens on «Inicio» for {USER}")
+    if ai_on:
+        its = person(JEFATURA, "Prueba Jefatura", teams.STAFF, "role-jefe-unidad", teams.JEFATURAS)  # fmt: skip
+        page = signed_in(browser, suite, JEFATURA, its)
+        opens(page, JEFATURA, links_of(JEFATURA, its), "ia")
 # Every jefatura configures Estadística without being a Nextcloud admin: the suite delegated its settings to them.
 if "estadistica" in ticked:
     some, director = (
@@ -274,5 +290,5 @@ if wrong:
     sys.exit("\n".join(wrong))
 print(
     "every default app and each ticked optional app is enabled, own and fork apps at their locked tags, and each one "
-    "with a screen opens for staff"
+    "with a screen opens for staff, or for a jefatura when it is «IA»"
 )

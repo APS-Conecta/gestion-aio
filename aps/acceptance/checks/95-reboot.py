@@ -214,7 +214,9 @@ if ai_on := provisionador_state().get("ai"):
         time.sleep(PAUSE)
     for group in (EDITION_EDITORS, EDITION_READERS):
         occ(f"group:add {group}")
-    editor = person(EDITOR, "Prueba Edición", EDITION_EDITORS)
+    editor = person(
+        EDITOR, "Prueba Edición", "role-jefe-unidad", teams.JEFATURAS, EDITION_EDITORS
+    )
     manager = person(MANAGER, "Prueba Gestora", teams.JEFATURAS)
     occ(f"group:adduser admin {MANAGER}")
     ia.no_digest(MANAGER, manager)
