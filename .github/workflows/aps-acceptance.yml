@@ -210,7 +210,7 @@ jobs:
         run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Run the one command on the VM, then every check
         id: run
-        timeout-minutes: 150 # the run itself: the wait for the CI queue's turn is over by now
+        timeout-minutes: ${{ env.TEST_BUILD == 'true' && 150 || 175 }} # the run itself, its turn over by now: a release's one machine took 120 at v1.6.0
         env:
           TAG: ${{ inputs.tag }}
           PREVIOUS: ${{ inputs.previous }}

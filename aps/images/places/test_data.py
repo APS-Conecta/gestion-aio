@@ -427,7 +427,7 @@ class Renewal(Registry):
         [layer] = json.loads(docker("buildx", "imagetools", "inspect", *what))["layers"]
         needed = math.ceil(layer["size"] * 1.6 + 5 * 10**9)
         server = self.serve(prepared(self.addCleanup), NIGHT + FULL.format(needed))
-        self.assertKept(server, "GB free")
+        self.assertKept(server, "GB free of the 5.00 it needs")
         self.assertFalse([path for path, _ in self.ghcr.asked if "blobs" in path])
         docker("exec", server.container, "touch", "/dev/shm/room")
         self.assertRenewed(server)
