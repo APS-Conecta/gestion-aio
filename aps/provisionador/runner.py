@@ -94,7 +94,11 @@ def begin(state, release):
     has what it made from the copy."""
     with state.change() as s:
         again = "install" in s
-        install = s.setdefault("install", {"steps": {}, "release": release})
+        # what was said of an NVIDIA card before «Instalar» (nvidia.py) is the start of its log
+        said = s.get("nvidia", {}).get("log", [])
+        install = s.setdefault(
+            "install", {"steps": {}, "release": release, "log": said}
+        )
         reopen(install)
         if restored(s):
             for name, step in STEPS.items():

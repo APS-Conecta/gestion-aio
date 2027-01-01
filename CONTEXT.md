@@ -226,7 +226,8 @@ restores one.
 _Avoid_: backup, for only what is in `copias` is one.
 
 **Installed record** (registro de lo instalado):
-What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
+What the one command added to the server, and the wizard for an NVIDIA card (ADR 0009), and whether Docker was there, for
+whoever removes the suite. It is
 `/var/lib/aps-conecta/installed`, which only root reads, with one `<name>=<state>` per line. `docker=added`: the one
 command installed Docker, from Docker's own packages; `docker=present`: Docker was there. `python3=added`,
 `openssl=added` and `qrencode=added` name each other command it added, and `<package>=added` each package that apt brought

@@ -474,6 +474,151 @@ class PackagesStay(Added):
         self.assertIn("iptables (alguien lo pidió)", report)
 
 
+class Card(Added):
+    """The wizard added what an NVIDIA card lacked (provisionador/nvidia.py), on a server that had Docker."""
+
+    DRIVER = "nvidia-headless-no-dkms-595-server-open"
+    TOOLKIT = "nvidia-container-toolkit"
+
+    def setUp(self):
+        super().setUp()
+        self.card = {
+            self.DRIVER: ["nvidia-firmware-595-server-595.120.02"],
+            self.TOOLKIT: ["libnvidia-container1"],
+        }
+        for name, needs in self.card.items():
+            self.package(name, *needs, asked=True)
+        # the updates of the driver and the kernel, since: of the same branch, by another name
+        self.package("nvidia-firmware-595-server-595.120.02")
+        self.package(
+            "linux-modules-nvidia-595-server-open-6.8.0-170-generic", self.DRIVER
+        )
+        self.package("linux-modules-nvidia-470-6.8.0-170-generic")
+        self.package("libnvidia-container1")
+        self.package("dkms")
+        self.write(
+            "lib/aps-conecta/installed",
+            f"docker=present\n{self.DRIVER}=card\n{self.TOOLKIT}=card\nlibnvidia-container1=added\n"
+            "nvidia-firmware-595-server-595.112.13=added\nnvidia-source=added\nnvidia-runtime=added\n",
+        )
+        self.settings = self.dir / "etc/docker/daemon.json"
+        self.lists = [
+            self.dir / "apt" / path.relative_to("/etc/apt")
+            for path in names.CARD_FILES["nvidia-source"]
+        ]
+        patch = mock.patch.multiple(
+            names,
+            DOCKER_SETTINGS=self.settings,
+            CARD_FILES={"nvidia-source": self.lists},
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        settings = {"log-driver": "local", "runtimes": {"nvidia": {}, "otro": {}}}
+        self.write("etc/docker/daemon.json", json.dumps(settings))
+        for file in self.lists:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+
+    def has_the_card(self, name, asks):
+        """A container of another program, with what Docker says of its runtime and its devices."""
+        self.held["containers"][name] = ["registro/inventario:1", "running"]
+        self.held["card"] = {name: asks}
+        self.save()
+
+    def test_all_of_it_goes_and_what_was_there_stays(self):
+        self.has_the_card("inventario", "runc []")  # it does not
+        report = self.remove() and self.report()["file"]
+        gone = {name for name in self.there() if "nvidia" in name}
+        self.assertEqual(gone, {"linux-modules-nvidia-470-6.8.0-170-generic"})
+        self.assertIn("dkms", self.there())
+        self.assertFalse([file for file in self.lists if file.exists()])
+        self.assert_the_runtime_goes()
+        self.assertIn(self.TOOLKIT, report)
+        self.assertNotIn("No se quitó", report)
+
+    def assert_it_stays_with(self, asks):
+        self.has_the_card("inventario", asks)
+        report = self.remove() and self.report()["file"]
+        self.assertLessEqual({*self.card, "libnvidia-container1"}, self.there())
+        self.assertIn(f"{self.TOOLKIT} (lo necesita inventario)", report)
+        self.assertTrue(all(file.exists() for file in self.lists))
+        self.assertIn("nvidia", self.settings.read_text("utf-8"))
+        self.assertNotIn("No se quitó", report)
+
+    def test_it_stays_while_another_programs_container_has_the_card(self):
+        # what Docker 29.10.2 says of `docker run --gpus all`
+        self.assert_it_stays_with("runc [{ -1 [] [[gpu]] map[]}]")
+
+    def test_it_stays_while_one_asks_for_nvidias_driver(self):
+        self.assert_it_stays_with("runc [{nvidia -1 [] [[gpu]] map[]}]")
+
+    def test_it_stays_while_one_runs_with_the_cards_runtime(self):
+        self.assert_it_stays_with("nvidia []")
+
+    def assert_the_runtime_goes(self):
+        self.assertEqual(
+            json.loads(self.settings.read_text("utf-8")),
+            {"log-driver": "local", "runtimes": {"otro": {}}},
+        )
+        self.assertIn("systemctl reload docker", self.calls())
+
+    def assert_the_runtime_stays(self):
+        self.has_the_card("inventario", "runc [{ -1 [] [[gpu]] map[]}]")
+        before = self.settings.read_text("utf-8")
+        report = self.remove() and self.report()["file"]
+        self.assertEqual(self.settings.read_text("utf-8"), before)
+        self.assertNotIn("systemctl reload docker", self.calls())
+        self.assertIn(
+            "- La tarjeta NVIDIA en la configuración de Docker: Otros programas la usan, así que se dejó: inventario.\n",
+            report,
+        )
+        self.assertNotIn("No se quitó", report)
+
+    def runtime_alone(self, *others):
+        """The record of a server that had the toolkit, and what else the wizard added to it."""
+        lines = "\n".join(("docker=present", *others, "nvidia-runtime=added", ""))
+        self.write("lib/aps-conecta/installed", lines)
+
+    def test_a_runtime_added_to_a_toolkit_that_was_there_goes(self):
+        self.runtime_alone()
+        self.removed()
+        self.assert_the_runtime_goes()
+
+    def test_a_runtime_added_to_a_toolkit_that_was_there_stays_for_another_program(
+        self,
+    ):
+        self.runtime_alone()
+        self.assert_the_runtime_stays()
+
+    def test_a_runtime_added_with_the_driver_alone_goes_with_it(self):
+        self.runtime_alone(f"{self.DRIVER}=card")
+        self.remove()
+        self.assertNotIn(self.DRIVER, self.there())
+        self.assertIn(self.TOOLKIT, self.there())
+        self.assert_the_runtime_goes()
+
+    def test_a_runtime_added_with_the_driver_alone_stays_for_another_program(self):
+        self.runtime_alone(f"{self.DRIVER}=card")
+        self.assert_the_runtime_stays()
+        self.assertIn(f"{self.DRIVER} (lo necesita inventario)", self.report()["file"])
+
+    def test_a_runtime_stays_with_a_toolkit_that_somebody_put_after_the_purge(self):
+        """The step runs again after a cut: what is there by then is somebody else's."""
+        real = remove_added.run
+
+        def run_again(work):
+            real(work)
+            self.packages = json.loads((self.dir / "packages.json").read_text())
+            self.package(self.TOOLKIT, asked=True)
+            self.write("etc/docker/daemon.json", '{"runtimes": {"nvidia": {}}}')
+            real(work)
+
+        with mock.patch.object(remove_added, "run", run_again):
+            self.remove()
+        self.assertIn(self.TOOLKIT, self.there())
+        self.assertIn("nvidia", self.settings.read_text("utf-8"))
+
+
 class Last(unittest.TestCase):
     """packages.sh last, once the page's process ended."""
 

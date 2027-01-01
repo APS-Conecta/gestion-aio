@@ -12,9 +12,13 @@ from pathlib import Path
 
 import machine
 import names
+import runtime
 import suite
 
 SCRIPT = Path(__file__).resolve().parent / "packages.sh"
+# the state of a package that the wizard asked for by its name (provisionador/nvidia.py)
+CARD = "card"
+BRANCH = "nvidia-headless-no-dkms-"  # how the name of Ubuntu's driver starts
 PAGE = {"python3", "openssl", "qrencode"}  # what the page itself runs on
 MOBY = {"moby", "moby_history", "plugins.moby"}  # Docker's own namespaces in containerd
 SECONDS = 1800  # what apt may take: to cut it would leave a package half removed
@@ -39,6 +43,9 @@ SOURCE_USED = "Hay otros paquetes de Docker en este servidor, así que se dejó.
 KEY_USED = "Otra lista de paquetes de este servidor la usa, así que se dejó."
 MEMBERS = "Alguien le agregó cuentas, así que se dejó."
 GROUP = "El grupo {}"
+RUNTIME = "La tarjeta NVIDIA en la configuración de Docker"
+RUNTIME_USED = "Otros programas la usan, así que se dejó: {}."
+FOR_THE_CARD = "Quedan paquetes que vienen de ahí, así que se dejó."
 
 
 # --- Packages
@@ -52,15 +59,29 @@ def packages(status="${db:Status-Status}"):
     return dict(line.split(" ", 1) for line in shown.splitlines())
 
 
+def for_the_card(record):
+    """The packages that the wizard asked apt for by their name, for an NVIDIA card."""
+    return {name for name, state in (record or {}).items() if state == CARD}
+
+
 def here(record):
     """The packages that the record names and are on this server yet."""
-    named = {name for name, state in (record or {}).items() if state == "added"}
+    named = {n for n, state in (record or {}).items() if state in ("added", CARD)}
     if "docker" in named:  # the command, which these two bring
         named = named - {"docker"} | {"docker-ce", "docker-ce-cli"}
     if not named:
         return set()
     gone = ("not-installed", "config-files")
-    return named & {name for name, state in packages().items() if state not in gone}
+    there = {name for name, state in packages().items() if state not in gone}
+    # an update of the driver or the kernel brings packages of another name for the same branch
+    for driver in for_the_card(record):
+        if not driver.startswith(BRANCH):
+            continue
+        branch = driver.removeprefix(BRANCH)
+        kernels = rf"linux-(?:modules|objects|signatures)-nvidia-{re.escape(branch)}-"
+        firmware = rf"nvidia-firmware-{re.escape(branch.removesuffix('-open'))}-"
+        named |= {name for name in there if re.match(f"{kernels}|{firmware}", name)}
+    return named & there
 
 
 def came_back(work):
@@ -71,7 +92,8 @@ def came_back(work):
 def ours(record):
     """Those that nobody asked apt for since: what came with another package is marked by apt as asked for then."""
     asked = suite.host("apt-mark", "showmanual", failed=SILENT).split()
-    return here(record) - ({*asked} - PAGE - {*names.DOCKER_PACKAGES})
+    by_name = PAGE | {*names.DOCKER_PACKAGES} | for_the_card(record)
+    return here(record) - ({*asked} - by_name)
 
 
 def takes(wanted):
@@ -96,12 +118,17 @@ def plan(record, docker_goes):
     """The packages that go now, those that go with the page, which needs them, and those that stay, with what needs
     each: nothing, for one that somebody asked for."""
     may = ours(record) if record else set()
+    card = for_the_card(record) & may
+    users = with_the_card() if card and not docker_goes else []
+    if users:
+        may -= card
     if not docker_goes:
         may -= {*names.DOCKER_PACKAGES}
     now, _ = removable(may - PAGE)
     whole, stays = removable(may, now)
     asked = here(record) - may - {*names.DOCKER_PACKAGES}
-    return now, whole - now, {**stays, **{name: [] for name in asked}}
+    who = {name: users if name in card else [] for name in asked}
+    return now, whole - now, {**stays, **who}
 
 
 def purge(wanted):
@@ -169,6 +196,46 @@ def why_docker_stays(record, alone=False):
     except suite.Unreachable as error:
         return f"Se queda: no se pudo saber si otro programa lo usa. {error}"
     return ""
+
+
+# --- What came for an NVIDIA card and is no package
+
+
+def with_the_card():
+    """The containers that are not the suite's and that Docker gives the card to: by its runtime, or by a request that
+    names NVIDIA or, as `--gpus` does, only a `gpu`."""
+    asks = "{{.HostConfig.Runtime}} {{.HostConfig.DeviceRequests}}"
+    return [
+        name
+        for name in machine.listed("ps", "--all", "--format", "{{.Names}}")
+        if name not in names.CONTAINERS
+        and re.search("nvidia|gpu", machine.docker("inspect", "--format", asks, name))
+    ]
+
+
+def remove_runtime(state):
+    if users := with_the_card():
+        raise machine.Spared(RUNTIME_USED.format(", ".join(users)))
+    runtime.remove(state, names.DOCKER_SETTINGS)
+    # Docker reads its runtimes again without stopping anything
+    suite.host("systemctl", "reload", "docker", failed=machine.SILENT)
+
+
+def remove_card_file(path, record):
+    if for_the_card(record) & here(record):
+        raise machine.Spared(FOR_THE_CARD)
+    os.unlink(path)
+
+
+def card_files(record):
+    """What each file that the wizard added for the card is called and what removes it."""
+    return {
+        f"El archivo {path}": functools.partial(remove_card_file, path, record)
+        for name, paths in names.CARD_FILES.items()
+        if name in (record or {})
+        for path in paths
+        if os.path.lexists(path)
+    }
 
 
 # --- What came with Docker and is no package
@@ -239,7 +306,8 @@ def left(work):
         return found
     if work.going & here(work.installed) - came_back(work):
         found[PACKAGES] = NOT_REMOVED
+    there = card_files(work.installed)
     if not work.docker:
-        there = with_docker(work.installed)
-        found |= dict.fromkeys(there, NOT_GONE)
+        there |= with_docker(work.installed)
+    found |= dict.fromkeys(there, NOT_GONE)
     return found
