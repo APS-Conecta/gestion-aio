@@ -11,6 +11,7 @@ import functools
 import hashlib
 import http.server
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -235,6 +236,11 @@ NAME = "aps-conecta/gestion-places-data"  # what a centre asks ghcr.io for
 FAST = "import time; real = time.monotonic; time.monotonic = lambda: real() * 6"
 HURRIED = "import time; real = time.sleep; time.sleep = lambda s: real(s / 500)"
 NIGHT = "import random, time; random.random = float; time.time = lambda: 8 * 3600 - 5"
+# a disk of /data with one byte less than the {} it needs, and with them once the file is there
+FULL = (
+    "; import os, shutil, types; shutil.disk_usage = lambda path: "
+    "types.SimpleNamespace(free={} - (not os.path.exists('/dev/shm/room'))) if str(path) == '/data' else None"
+)
 MODIFIED = (
     "; import runpy; runpy.run_path('/opt/places/places.py', run_name='__main__')"
 )
@@ -415,6 +421,16 @@ class Renewal(Registry):
             path for path, _ in self.ghcr.asked[asked:] if "manifests" not in path
         ]
         self.assertFalse([path for path in layers if "token" not in path])
+
+    def test_without_room_on_the_disk_nothing_is_downloaded_until_there_is(self):
+        what = ("--raw", f"{self.registry}/chile")
+        [layer] = json.loads(docker("buildx", "imagetools", "inspect", *what))["layers"]
+        needed = math.ceil(layer["size"] * 1.6 + 5 * 10**9)
+        server = self.serve(prepared(self.addCleanup), NIGHT + FULL.format(needed))
+        self.assertKept(server, "GB free")
+        self.assertFalse([path for path, _ in self.ghcr.asked if "blobs" in path])
+        docker("exec", server.container, "touch", "/dev/shm/room")
+        self.assertRenewed(server)
 
     def test_a_download_that_fails_leaves_the_earlier_one_answering(self):
         for fault, why in (("cut", "not renewed"), ("altered", "digest")):
