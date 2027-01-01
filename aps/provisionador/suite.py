@@ -73,6 +73,7 @@ LIMITED = (
 )
 REFUSED = "El servicio de nombres de APS Conecta rechazó la solicitud (HTTP {code}). Contacta a APS Conecta."
 SUITE_DOWN = "El contenedor maestro de la suite no responde. Revisa que Docker esté en marcha y presiona «Reintentar»."
+AIO_FAILED = "El contenedor maestro de la suite no se pudo volver a crear."
 MOUNT_FAILED = (
     "No se pudo montar el disco {} en {}. Revisa que siga conectado y presiona «Reintentar»; si vuelve a "
     "ocurrir, contacta a APS Conecta."
@@ -384,6 +385,7 @@ def total_memory():
 
 
 NVIDIA_DEVICE = Path("/dev/nvidia0")  # an NVIDIA GPU, once its driver is loaded
+RENDER_DEVICES = "/dev/dri"  # the kernel's folder of render devices
 DRM = Path("/sys/class/drm")  # the kernel's folder of GPUs
 PCI = Path("/sys/bus/pci/devices")  # the kernel's folder of the server's cards
 NVIDIA_PCI, AMD_PCI, INTEL_PCI = "0x10de", "0x1002", "0x8086"  # the PCI vendors
@@ -570,6 +572,8 @@ $docker = $di->get(\AIO\Docker\DockerActionManager::class);
 $fetcher = $di->get(\AIO\ContainerDefinitionFetcher::class);
 $in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
 $name = $in['container'];
+// what the mastercontainer's start tells AIO, which `docker exec` does not hear and AIO keeps in its settings
+putenv('NEXTCLOUD_ENABLE_DRI_DEVICE=' . (is_dir('/dev/dri') ? 'true' : 'false'));
 $id = 'nextcloud-aio-' . $name;
 $others = array_values(array_filter($config->aioCommunityContainers, fn($c) => $c !== '' && $c !== $name));
 if (in_array($name, $config->aioCommunityContainers, true)) {
@@ -611,6 +615,12 @@ foreach ([...$fetcher->GetContainerById($id)->dependsOn, $id] as $part) {
 # AIO's own stop, for whoever has the suite (Containers/mastercontainer/suite-back.sh), or a line that says who has it.
 STOP = """source /suite-back.sh && { take_suite now 'el instalador' || exit 0; } \\
   && php /var/www/docker-aio/php/src/Cron/StopContainers.php > /dev/null"""
+
+
+# Waits for nobody: a line that says who has the suite, or «held», and then the suite is this server's start's until its
+# stdin closes. The night's lock file is there before the night has the suite, and after a cut.
+TURN = """source /suite-back.sh && { [ ! -f "$NIGHT_LOCK" ] || { busy_with "$NIGHTLY"; exit; }; } \\
+  && take_suite now 'el inicio del servidor' && echo held && exec cat"""
 
 
 # The containers AIO's page lists (all but its own helpers), with AIO's reading of their state: stopped, starting
@@ -1511,6 +1521,71 @@ class Suite:
                     raise
                 time.sleep(5)
 
+    @contextlib.contextmanager
+    def turn(self):
+        """While the block runs, nobody else stops or starts the suite (Containers/mastercontainer/suite-back.sh), unless
+        the block replaces the mastercontainer; Unreachable, with who has it, while another task does or a night has still
+        to go on."""
+        with subprocess.Popen(
+            [*exec_prefix(MASTERCONTAINER, True), "bash", "-c", TURN],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as holder:
+            if (said := holder.stdout.readline().strip()) != "held":
+                raise Unreachable(said or SUITE_DOWN)
+            yield
+
+    @staticmethod
+    def _inspected(container, asked):
+        return host(
+            "docker",
+            "container",
+            "inspect",
+            "--format",
+            asked,
+            container,
+            failed=SUITE_DOWN,
+        ).split()
+
+    def engine_has(self, vendor):
+        """Whether AIO made the engine's container with the server's card of that vendor."""
+        asked = (
+            "{{range .HostConfig.DeviceRequests}}{{println .Driver}}{{end}}"
+            "{{range .HostConfig.Devices}}{{println .PathOnHost}}{{end}}"
+        )
+        given = "nvidia" if vendor == "nvidia" else RENDER_DEVICES
+        return given in self._inspected(OLLAMA, asked)
+
+    @staticmethod
+    def engine_made():
+        """Whether Docker has the engine's container and started it once: one that is deleted, or created alone, is what
+        a cut leaves while AIO makes it again."""
+        state = host(
+            "docker",
+            "container",
+            "ls",
+            "--all",
+            "--filter",
+            f"name=^{OLLAMA}$",
+            "--format",
+            "{{.State}}",
+            failed=SUITE_DOWN,
+        ).strip()
+        return state not in ("", "created")
+
+    def aio_has_devices(self):
+        """Whether the mastercontainer was made with the folder of render devices, which AIO gives an AMD or Intel card
+        by."""
+        asked = "{{range .Mounts}}{{println .Destination}}{{end}}"
+        return RENDER_DEVICES in self._inspected(MASTERCONTAINER, asked)
+
+    @staticmethod
+    def remake_aio(how):
+        """The mastercontainer made again with the render devices ("card"), the one before in its place once more
+        ("back"), or that one gone when all went well, a cut mended ("settle"), as the bundle's start does each."""
+        host("bash", str(START), how, failed=AIO_FAILED, timeout=20 * 60)
+
     def _switch_container(self, container, on, **settings):
         """SWITCH_CONTAINER's run for one of «IA»'s community containers, with the settings it takes."""
         self.mastercontainer(
@@ -2239,6 +2314,15 @@ class FakeSuite:
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
         self.found_gpu = None  # the dedicated GPU the server offers Ollama, as gpu() answers it, or None, the CPU
+        self.aio_devices = True  # whether AIO's container has the render devices
+        self.aio_before = False  # whether the one from before that is set aside
+        self.aio_remade = []  # each way the mastercontainer was asked to be made again
+        self.aio_fails = False  # whether it does not come up with the card
+        self.engine_card = None  # the vendor of the card the engine's container has
+        self.engine_refuses = ()  # the vendors of the cards Docker does not start it with
+        self.turns = 0  # how often a start of the server had the suite for itself
+        self.in_turn = False
+        self.busy = None  # who has the suite, when another task does
         self.placed = "all"  # how much of the Model Ollama has on a GPU it is given, as on_gpu() answers it, None unknown
         self.found_disks = [
             dict(self.SYSTEM_DISK)
@@ -2455,18 +2539,57 @@ class FakeSuite:
             self.files_in = folder
             self.restarts += 1
 
+    @contextlib.contextmanager
+    def turn(self):
+        if self.busy:
+            raise Unreachable(self.busy)
+        self.turns += 1
+        self.in_turn = True
+        try:
+            yield
+        finally:
+            self.in_turn = False
+
+    def engine_has(self, vendor):
+        return self.engine_card == vendor
+
+    def engine_made(self):
+        return self.states[OLLAMA][1] not in ("image_does_not_exist", "created")
+
+    def aio_has_devices(self):
+        return self.aio_devices
+
+    def remake_aio(self, how):
+        if how == "settle" and not self.aio_before:
+            return
+        self.aio_remade.append(how)
+        if how == "card" and self.aio_fails:
+            raise Unreachable(AIO_FAILED)
+        self.aio_before = how == "card"
+        if how != "settle":
+            self.aio_devices = how == "card"
+            self.in_turn = False  # who had the suite went with the container
+
     def switch_ollama(self, settings):
         """«IA»'s container, as AIO creates and starts it with the settings, or stops and removes it, its volume
-        kept."""
+        kept. A card Docker refuses, AIO leaves out."""
         self._outage_guard()
         if settings is not None and self.switch_failures:
             self.switch_failures -= 1
+            # AIO had deleted the one before, and lists it still.
+            self.engine_card = None
+            self.states[OLLAMA] = ("IA (Ollama)", "image_does_not_exist")
             raise Unreachable(SUITE_DOWN)
         self.ollama = settings
         if settings is None:
             self.states.pop(OLLAMA, None)
         else:
             self.volumes.add("nextcloud_aio_ollama")
+            card = settings["gpu"]
+            given = card == "nvidia" or (card in ("amd", "intel") and self.aio_devices)
+            self.engine_card = (
+                card if given and card not in self.engine_refuses else None
+            )
             self.states[OLLAMA] = ("IA (Ollama)", "running")
 
     def switch_reader(self, on):

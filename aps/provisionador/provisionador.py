@@ -9,7 +9,8 @@
                            run); once the wizard closed at «Listo», the suite's address instead
   provisionador.py release free this machine's claimed name with the claim's own credential, once the
                            person at the terminal says yes; an install in progress waits (#214, #247)
-  provisionador.py fit-model change «IA»'s Model when only a graphics card the server lost could hold it
+  provisionador.py fit-model give «IA» a graphics card added since the last start, and change its Model when only a
+                           card the server lost could hold it
                            (the host's unit, at each boot)
 
 Its one public surface is the HTTP API under /api, which the page in www/ uses and the wizard-API tests
@@ -1306,16 +1307,23 @@ def release(state, suite):
     return 0
 
 
-def fit_model(suite, retry=60):
-    """At the server's boot, «IA» is left with a Model this server can run (steps/local_ai.py): asked again every
-    `retry` seconds, with no limit, while the suite starts, is down or has no internet for a download."""
-    while True:
-        try:
-            local_ai.fit_model(suite)
-            return 0
-        except Unreachable as outage:
-            print(outage, file=sys.stderr)
-            time.sleep(retry)
+def fit_model(suite, install=None, retry=60):
+    """At the server's boot, «IA» gets a graphics card that is new to the server, unless the wizard's `install` goes on,
+    whose step gives it, and is left with a Model this server can run (steps/local_ai.py): each asked again every
+    `retry` seconds, with no limit, while the suite starts, is down, is another task's or has no internet for a
+    download."""
+    steps = [local_ai.use_card, local_ai.fit_model]
+    if install and runner.unfinished(install):
+        steps.remove(local_ai.use_card)
+    for step in steps:
+        while True:
+            try:
+                step(suite)
+                break
+            except Unreachable as outage:
+                print(outage, file=sys.stderr)
+                time.sleep(retry)
+    return 0
 
 
 def main(argv=None):
@@ -1339,7 +1347,8 @@ def main(argv=None):
     if args.command == "release":
         return release(State(args.state), Suite(SERVICES))
     if args.command == "fit-model":
-        return fit_model(Suite(SERVICES))
+        install = State(args.state).read().get("install")
+        return fit_model(Suite(SERVICES), install)
     if done := closed(State(args.state)):
         print(done)
         return 0

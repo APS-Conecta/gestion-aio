@@ -7,7 +7,8 @@
 # shellcheck source=Containers/mastercontainer/suite-back.sh
 source /suite-back.sh # CRON, NIGHT_LOCK and take_suite
 
-# a mastercontainer just made is no boot: the wizard or AIO's night made it, and starts the suite
+# a mastercontainer just made is no boot: the wizard or AIO's night made it, and starts the suite, or a boot that gives
+# «IA» a new card did, with the suite up (aps/provisionador/steps/local_ai.py)
 [ -e /made ] || { touch /made; exit 0; }
 # who held it may have made the containers again, and then none is left to mend
 take_suite wait "el arranque del servidor" || exit 0
