@@ -8,6 +8,7 @@ import base64
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -816,6 +817,26 @@ class TheMachine(Fakes):
                 run = self.run_script("run.sh", version, GITHUB_ACTIONS="true")
                 self.assertEqual(run.returncode, 2)
                 self.assertIn("usage: ", run.stderr)
+
+    def test_the_server_gets_a_test_build_s_services_and_roots(self):
+        """run.sh's own lines with the real package.sh, which refuses another number of images than it asks for."""
+        lines = re.findall(
+            r"(?m)^(?:export TAG=|image=|aps/release/package\.sh |sudo tar ).*$",
+            (FOLDER / "run.sh").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(len(lines), 4, lines)
+        run = subprocess.run(
+            ["bash", "-euc", "\n".join(['sudo() { "$@"; }', *lines])],
+            cwd=HERE.parents[1],
+            env={**os.environ, "work": str(self.fake), "INSTALLED": str(self.fake)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        services = json.loads((self.fake / "services.json").read_text(encoding="utf-8"))
+        self.assertIs(services["test_build"], True)
+        self.assertTrue(list((self.fake / "trusted-cacerts").glob("*.crt")))
 
     def test_it_runs_on_a_disposable_machine_alone(self):
         run = self.run_script("run.sh", "v1.6.0", GITHUB_ACTIONS="")
