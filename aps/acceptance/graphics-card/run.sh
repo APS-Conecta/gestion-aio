@@ -86,7 +86,7 @@ say "$(sudo cat "$INSTALLED/VERSION") is installed"
 
 stage="the test build's name service"
 image="example.org/none@sha256:$(printf '0%.0s' {1..64})" # nothing of the bundle but its services is used
-aps/release/package.sh "$TAG" "$image" "$image" "$image" "$image" "$image" "$image" "$image" "$image" "$work/bundle"
+aps/release/package.sh "$TAG" "$image" "$image" "$image" "$image" "$image" "$image" "$image" "$image" "$image" "$work/bundle"
 sudo tar -xzf "$work/bundle/gestion-aio-$TAG.tar.gz" -C "$INSTALLED" services.json trusted-cacerts
 sudo bash "$INSTALLED/bootstrap/mastercontainer.sh" keep
 sudo systemctl restart aps-provisionador

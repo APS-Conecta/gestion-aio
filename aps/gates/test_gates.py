@@ -4737,14 +4737,23 @@ case "$3" in 1) false ;; 4) echo '{"error":"4 holds no name"}'; false ;; esac
             self.assertIn(
                 "timeout-minutes:", take, f"{job}'s own wait fails before its limit"
             )
-            limit, *steps = map(
-                int, re.findall(r"timeout-minutes: (\d+)", every[job]["text"])
-            )
-            self.assertLessEqual(
-                sum(steps) + also,
-                limit - 30,
-                f"{job}'s longest waits and its run leave half an hour for its other steps",
-            )
+            for release in (False, True):
+                text = re.sub(
+                    r"\$\{\{ env\.TEST_BUILD == 'true' && (\d+) \|\| (\d+) \}\}",
+                    r"\2" if release else r"\1",
+                    every[job]["text"].replace(take, "" if release else take),
+                )
+                self.assertEqual(
+                    re.findall(r"timeout-minutes:(?! \d).*", text),
+                    [],
+                    f"{job} has a time limit that is not a number",
+                )
+                limit, *steps = map(int, re.findall(r"timeout-minutes: (\d+)", text))
+                self.assertLessEqual(
+                    sum(steps) + also,
+                    limit - 30,
+                    f"{job}'s longest waits and its run leave half an hour for its other steps",
+                )
             rounds = every[waits]["text"]
             if waits == "turn":
                 self.assertIn(

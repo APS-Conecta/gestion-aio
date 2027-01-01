@@ -1,1 +1,2 @@
 Administración: Si agregas o cambias la tarjeta gráfica del servidor, «IA» la usa desde que el servidor vuelve a iniciar, con el mismo modelo. Si la tarjeta puede usar uno mejor, recibes un aviso y puedes cambiarlo en «Modelo», en la configuración de «IA». Nada se descarga por sí solo.
+Administración: En un servidor en uso, esto vale solo si actualizas a esta versión con el comando de instalación, antes de que el servidor se actualice solo en la noche. Si ya se actualizó solo, «IA» usará la tarjeta nueva cuando actualices con el comando a una versión siguiente.
