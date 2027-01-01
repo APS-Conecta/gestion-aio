@@ -4743,6 +4743,11 @@ case "$3" in 1) false ;; 4) echo '{"error":"4 holds no name"}'; false ;; esac
                     r"\2" if release else r"\1",
                     every[job]["text"].replace(take, "" if release else take),
                 )
+                self.assertEqual(
+                    re.findall(r"timeout-minutes:(?! \d).*", text),
+                    [],
+                    f"{job} has a time limit that is not a number",
+                )
                 limit, *steps = map(int, re.findall(r"timeout-minutes: (\d+)", text))
                 self.assertLessEqual(
                     sum(steps) + also,
