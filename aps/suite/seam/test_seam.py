@@ -3245,6 +3245,27 @@ class WelcomeSeam(TeamFoldersSeam):
                 run()
                 self.assertEqual([], self.bulletins(jefatura))
 
+    def test_the_pinned_ia_answers_the_groups_the_suite_starts_it_with_and_nobody_else(
+        self,
+    ):
+        """The list is the one LocalAi writes (test_local_ai.py), and an administrator's the same as a jefatura's."""
+        self.occ("app:enable", "ia")
+        listed = json.dumps([teams.JEFATURAS, "role-secretario-direccion"])
+        self.occ("config:app:set", "ia", "ia_groups", "--type=array", f"--value={listed}")  # fmt: skip
+        admin = self.staff(f"--group={teams.STAFF}", "--group=admin")
+        for person, expected in (
+            (self.person, 403),
+            (self.jefatura(), 200),
+            (admin, 200),
+        ):
+            with self.subTest(expected):
+                self.assertEqual(expected, self.ocs(person, BULLETINS)[0])
+                status, _ = self.curl(person, "http://localhost/index.php/apps/ia/")
+                self.assertEqual(expected, status)
+                _, links = self.ocs(person, "/core/navigation/apps")
+                shown = "ia" in [link["id"] for link in links]
+                self.assertEqual(expected == 200, shown)
+
     def acceptance(self):
         """aps/acceptance/ia.py, what the «IA» checks share, speaking to the throwaway Nextcloud."""
 
