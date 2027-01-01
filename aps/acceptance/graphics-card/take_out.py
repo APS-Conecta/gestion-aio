@@ -22,7 +22,7 @@ from graphics_card import say
 from suite import Unreachable, host
 
 TOOLKIT = re.compile(r"(lib)?nvidia-container|nvidia-docker")
-DRIVER = re.compile(r".*nvidia|cuda-drivers|libcuda1$")
+DRIVER = re.compile(r".*nvidia|cuda-drivers")
 UNINSTALL = "nvidia-uninstall"  # which NVIDIA's own installer leaves
 FINDER = "ubuntu-drivers-common"  # Ubuntu's tool, which the wizard installs to find the card's driver
 NO_LIST = "the packages could not be listed"

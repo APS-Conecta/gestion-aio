@@ -309,6 +309,182 @@ class TakeOut(unittest.TestCase):
                 self.assertIn("left on the machine: ", said[-1])
 
 
+class TheMachineIsRead(unittest.TestCase):
+    """take_out.py's own reading of the machine, over what the server's commands and files say."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        (self.folder / "daemon.json").write_text("{}")
+        self.says = {"dpkg-query": "bash installed\n", "docker": '{"runc":{}}'}
+        self.refuses, self.found, self.apt, self.ran = set(), set(), [], []
+        nvidia = take_out.nvidia
+        for patch in (
+            mock.patch.multiple(take_out, host=self.host, CDI=()),
+            mock.patch.multiple(
+                nvidia,
+                DAEMON=self.folder / "daemon.json",
+                LOADED=self.folder / "loaded",
+                NOUVEAU=self.folder / "nouveau",
+                APT=self.folder / "apt",
+                run=self.run_command,
+                apt_get=lambda *words, failed: self.apt.append(words),
+            ),
+            mock.patch.object(
+                take_out.shutil,
+                "which",
+                lambda name: f"/usr/bin/{name}" if name in self.found else None,
+            ),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def host(self, *command, failed):
+        if command[0] in self.refuses:
+            raise take_out.Unreachable(failed)
+        return self.says.get(command[0], "")
+
+    def run_command(self, *command, failed):
+        self.ran.append(command)
+        if command[0] == "python3":
+            subprocess.run(command, check=True)
+
+    def has(self, *names):
+        self.says["dpkg-query"] = "".join(f"{name} installed\n" for name in names)
+
+    def test_the_toolkit_s_packages_are_told_from_the_driver_s(self):
+        self.has(
+            "nvidia-utils-590-server",
+            "libnvidia-compute-590-server:amd64",
+            "libnvidia-container1:amd64",
+            "nvidia-container-toolkit",
+            "bash",
+        )
+        self.says["dpkg-query"] += "nvidia-settings config-files\n"
+        self.assertEqual(
+            take_out.installed(toolkit=True),
+            ["libnvidia-container1:amd64", "nvidia-container-toolkit"],
+        )
+        self.assertEqual(
+            take_out.installed(toolkit=False),
+            ["nvidia-utils-590-server", "libnvidia-compute-590-server:amd64"],
+        )
+
+    def facts(self):
+        with (
+            mock.patch.object(take_out, "offered", lambda: (["a"], "")),
+            mock.patch.object(take_out.nvidia, "secure_boot", lambda: False),
+        ):
+            return take_out.facts()
+
+    def test_where_the_driver_came_from(self):
+        for found, refuses, source in (
+            ({"nvidia-smi"}, set(), "packages"),
+            ({"nvidia-smi", "nvidia-uninstall"}, {"dpkg"}, "NVIDIA's own installer"),
+            ({"nvidia-smi"}, {"dpkg"}, None),
+        ):
+            with self.subTest(source):
+                self.found, self.refuses = found, refuses
+                self.assertEqual(self.facts()["source"], source)
+
+    def test_whether_nouveau_would_take_the_card(self):
+        for line, off in (
+            ("blacklist nouveau", True),
+            ("alias nouveau off", True),
+            ("install nouveau /bin/false", True),
+            ("options nouveau modeset=0", False),
+        ):
+            with self.subTest(line):
+                self.says["modprobe"] = f"options snd index=0\n{line}\n"
+                self.assertIs(self.facts()["nouveau"]["blacklisted"], off)
+        for refuses, built in (({"modinfo"}, False), (set(), True)):
+            with self.subTest(built=built):
+                self.refuses = refuses
+                self.assertIs(self.facts()["nouveau"]["built"], built)
+
+    def offered(self, brought=(), refused="", distribution="ubuntu"):
+        """The driver offered and what apt did, when the tool that finds it brings those packages."""
+
+        def driver():
+            yield [take_out.FINDER]
+            if refused:
+                raise take_out.Unreachable(refused)
+            yield ["a", "b"]
+
+        self.apt.clear()
+        with mock.patch.multiple(
+            take_out.nvidia,
+            system=lambda: (distribution, ""),
+            ubuntu_driver=driver,
+            simulated=lambda _: (list(brought), []),
+        ):
+            return take_out.offered(), self.apt
+
+    def test_the_wizard_s_driver_is_found_and_the_tool_that_finds_it_goes(self):
+        finder = take_out.FINDER
+        came_and_went = [
+            ("install", "--no-install-recommends", finder),
+            ("purge", finder, "dep"),
+        ]
+        self.assertEqual(
+            self.offered([finder, "dep"]), ((["a", "b"], ""), came_and_went)
+        )
+        self.assertEqual(
+            self.offered([finder, "dep"], refused="no hay."),
+            (([], "no hay."), came_and_went),
+        )
+
+    def test_apt_is_not_asked_for_a_tool_that_was_there_or_outside_ubuntu(self):
+        self.assertEqual(self.offered(), ((["a", "b"], ""), []))
+        self.assertEqual(
+            self.offered([take_out.FINDER], distribution="debian"),
+            (([], "this test reads Ubuntu's alone"), []),
+        )
+
+    def test_nothing_is_left_on_a_clean_server(self):
+        self.assertEqual(take_out.left(driver=True), [])
+
+    def test_all_that_is_left_is_named(self):
+        self.has("nvidia-utils-590-server", "nvidia-container-toolkit")
+        self.found = {"nvidia-ctk", "nvidia-smi"}
+        self.says["docker"] = '{"nvidia":{}}'
+        for name in ("loaded", "nouveau"):
+            (self.folder / name).touch()
+        self.assertEqual(
+            take_out.left(driver=True),
+            [
+                "nvidia-container-toolkit",
+                "nvidia-ctk",
+                "Docker's nvidia runtime",
+                "nvidia-utils-590-server",
+                "nvidia-smi",
+                "the driver in the kernel",
+                "nouveau in the kernel",
+            ],
+        )
+
+    def test_a_driver_that_stays_is_not_told_as_left(self):
+        self.has("nvidia-utils-590-server", "nvidia-container-toolkit")
+        self.found = {"nvidia-smi"}
+        self.says["docker"] = "{}"
+        (self.folder / "daemon.json").write_text('{"runtimes":{"nvidia":{}}}')
+        (self.folder / "loaded").touch()
+        self.assertEqual(
+            take_out.left(driver=False),
+            ["nvidia-container-toolkit", "Docker's nvidia runtime"],
+        )
+
+    def test_docker_s_settings_keep_all_but_the_card_s_runtime(self):
+        daemon = self.folder / "daemon.json"
+        daemon.write_text(
+            '{"default-runtime":"nvidia","runtimes":{"nvidia":{"path":"nvidia-container-runtime"}},"log-driver":"local"}'
+        )
+        take_out.take_toolkit()
+        self.assertEqual(json.loads(daemon.read_text()), {"log-driver": "local"})
+        self.assertEqual(self.ran[-1], ("systemctl", "restart", "docker"))
+
+
 class Answered(unittest.TestCase):
     def test_an_answer_s_detail_with_no_text_and_a_sentence_with_no_label_count_too(
         self,
