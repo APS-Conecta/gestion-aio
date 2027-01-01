@@ -30,7 +30,7 @@ def told(source, secure_boot, nouveau, offered, refused):
             f"the driver came from {source or 'nobody knows where'}",
             f"Secure Boot is {'on' if secure_boot else 'off'}",
             f"nouveau is {built} for this kernel and {blacklisted}",
-            f"the repositories have {' '.join(offered) or f'no driver: {refused}'}",
+            f"the repositories have {' '.join(offered)}" if offered else refused,
         )
     )
 
@@ -45,7 +45,7 @@ def stays(source, secure_boot, nouveau, offered, refused):
     if nouveau["built"] and not nouveau["blacklisted"]:
         return "nouveau would take the card"
     if not offered:
-        return f"the repositories have none for this card and kernel: {refused}"
+        return refused
     return None
 
 

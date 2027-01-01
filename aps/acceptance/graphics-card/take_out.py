@@ -8,10 +8,13 @@ It runs as root, on a disposable machine alone (run.sh), and writes to a file wh
 "driver toolkit", "toolkit" or nothing. What the server has and lacks is the wizard's own reading (provisionador/nvidia.py).
 Usage: take_out.py <file>"""
 
+import contextlib
 import json
+import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 APS = Path(__file__).resolve().parents[2]
@@ -59,24 +62,50 @@ def answers(*command):
     return True
 
 
+def purge(names, *options, failed):
+    """Held ones too, as the machine's image holds most of its driver."""
+    return nvidia.apt_get("purge", "--allow-change-held-packages", *options, *names, failed=failed)  # fmt: skip
+
+
+@contextlib.contextmanager
+def without_driver():
+    """Meanwhile apt, and what reads the packages through it, take the server as one whose driver is purged: with it
+    there, apt refuses another."""
+    said = purge(installed(toolkit=False), "-s", failed=NO_ANSWER)
+    gone = set(re.findall(r"(?m)^Purg ([^\s:]+)", said))
+    listed = STATUS.read_text(encoding="utf-8").split("\n\n")
+    kept = [each for each in listed if each.split("\n")[0].removeprefix("Package: ") not in gone]  # fmt: skip
+    with tempfile.TemporaryDirectory() as folder:
+        status, settings = Path(folder, "status"), Path(folder, "apt.conf")
+        status.write_text("\n\n".join(kept), encoding="utf-8")
+        settings.write_text(f'Dir::State::status "{status}";\n', encoding="utf-8")
+        os.environ["APT_CONFIG"] = str(settings)
+        try:
+            yield
+        finally:
+            del os.environ["APT_CONFIG"]
+
+
 def offered():
-    """The packages of the driver that the wizard would take for this kernel and card, or why none."""
+    """The packages of the driver that the wizard would take for this kernel and card once the present one is out, or
+    why none."""
     distribution, _ = nvidia.system()
     if distribution != "ubuntu":
         return [], "this test reads Ubuntu's alone"
-    brought, names = [], []
+    brought, drivers = [], nvidia.ubuntu_driver()
     try:
-        for names in nvidia.ubuntu_driver():
-            if names == [FINDER]:
-                brought, _ = nvidia.simulated(names)
-                if brought:
-                    nvidia.apt_get("install", "--no-install-recommends", *names, failed=f"{FINDER} did not install")  # fmt: skip
+        brought, _ = nvidia.simulated(next(drivers))  # FINDER
+        if brought:
+            nvidia.apt_get("install", "--no-install-recommends", FINDER, failed=NO_ANSWER)  # fmt: skip
+        with without_driver():
+            return next(drivers), ""
     except Unreachable as refused:
-        return [], str(refused)
+        if str(refused) in (NO_ANSWER, nvidia.NOT_FOUND):
+            return [], NO_ANSWER
+        return [], f"the wizard finds none in the repositories for this card and kernel: {refused}"  # fmt: skip
     finally:
         if brought:
             nvidia.apt_get("purge", *brought, failed=f"{FINDER} was not removed")
-    return names, ""
 
 
 def facts():
@@ -136,7 +165,7 @@ def take_driver():
     if own := shutil.which(UNINSTALL):
         nvidia.run(own, "--silent", failed="NVIDIA's own uninstall")  # fmt: skip
     if names := installed(toolkit=False):
-        nvidia.apt_get("purge", *names, failed="purging the driver")  # fmt: skip
+        purge(names, failed="purging the driver")
 
 
 def take_toolkit():
@@ -152,7 +181,7 @@ def take_toolkit():
     command = ("python3", "-I", str(nvidia.RUNTIME_OUT), "created", str(daemon))
     nvidia.run(*command, failed="taking the runtime out of Docker's settings")
     if names := installed(toolkit=True):
-        nvidia.apt_get("purge", *names, failed="purging the toolkit")
+        purge(names, failed="purging the toolkit")
     for folder in ("sources.list.d", "preferences.d"):
         for path in (nvidia.APT / folder).glob("*"):
             if "nvidia" in path.read_text(encoding="utf-8").lower():
