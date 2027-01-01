@@ -45,7 +45,7 @@ gestion-aio/
 
 ## Requisitos
 
-- Servidor de la suite: procesador x86_64, al menos 2 núcleos de CPU, 8 GiB de memoria y 27 GB libres con todo en el disco del sistema; si Docker no está instalado, Ubuntu, Debian o un sistema basado en ellos.
+- Servidor de la suite: procesador x86_64, al menos 2 núcleos de CPU, 8 GiB de memoria y 30 GB libres con todo en el disco del sistema; si Docker no está instalado, Ubuntu, Debian o un sistema basado en ellos.
 - Para desarrollar: Git, Python 3.9 o posterior, Node.js 22 (desde 22.14), 24, o 26 o posterior, con npm (lo exige @nextcloud/eslint-config 9.0.1), PHP 8.0 o posterior con Composer (lo exige nextcloud/coding-standard 1.5.0) y Docker, que ejecuta Ruff 0.17.6 y ShellCheck 0.12.0 desde sus imágenes fijadas. CI usa el ejecutor `ubuntu-latest`.
 
 ## Instalación

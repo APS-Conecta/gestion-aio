@@ -1649,12 +1649,14 @@ namespace {
 
 
 class AioStart(unittest.TestCase):
-    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
-    backup's from before it too, and the suite opens without it; what keeps the claimed name from holding the address is
+    """The address container and the place search come with Caddy, whose definition holds them, so any list of AIO's with
+    Caddy starts them, a backup's from before them too, and the suite opens without either; what keeps the claimed name from holding the address is
     told to the suite app. A second start leaves Nextcloud its sign-in to AIO. AIO's own start, early download, settings
     route and definitions over a stand-in for Docker."""
 
     ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
+    PLACES = "nextcloud-aio-places"
+    MAY_BE_MISSING = (ADDRESS, PLACES)
     PHP = AIO_CONTROLLER.replace(
         "// act",
         r"""if (Docker::$case['asked'] === 'pull') {
@@ -1733,24 +1735,24 @@ class AioStart(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
         return r.stdout.splitlines()
 
-    def test_a_list_with_caddy_alone_starts_the_address_container(self):
+    def test_a_list_with_caddy_alone_starts_what_comes_with_it(self):
         everything = self.started()
-        self.assertIn(self.ADDRESS, everything)
+        self.assertLessEqual({*self.MAY_BE_MISSING}, {*everything})
         self.assertEqual(everything[-1], "nextcloud-aio-apache")
 
-    def test_the_address_container_starts_beside_the_caddy_the_night_left_running(self):
+    def test_what_comes_with_caddy_starts_beside_the_one_the_night_left_running(self):
         started = self.started(running=[self.CADDY])
-        self.assertIn(self.ADDRESS, started)
+        self.assertLessEqual({*self.MAY_BE_MISSING}, {*started})
         self.assertNotIn(self.CADDY, started)
 
-    def test_the_suite_opens_without_the_address_container_and_with_no_other_missing(
+    def test_the_suite_opens_without_the_address_container_or_the_place_search_alone(
         self,
     ):
         everything = self.started()
-        self.assertEqual(
-            self.started(refused=self.ADDRESS),
-            [c for c in everything if c != self.ADDRESS],
-        )
+        for missing in self.MAY_BE_MISSING:
+            self.assertEqual(
+                self.started(refused=missing), [c for c in everything if c != missing]
+            )
         self.assertEqual(
             self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
         )
@@ -1774,16 +1776,17 @@ class AioStart(unittest.TestCase):
                     {"the button": True, "the token": True, "kept": [kept, kept]},
                 )
 
-    def test_a_refused_address_image_stops_no_other_early_download_and_another_does(
+    def test_the_image_of_what_may_be_missing_stops_no_other_early_download_and_another_does(
         self,
     ):
         everything = self.started(asked="pull")
-        self.assertIn(self.ADDRESS, everything)
         self.assertEqual(everything[-1], "nextcloud-aio-apache")
-        self.assertEqual(
-            self.started(refused=self.ADDRESS, asked="pull"),
-            [c for c in everything if c != self.ADDRESS],
-        )
+        for missing in self.MAY_BE_MISSING:
+            self.assertIn(missing, everything)
+            self.assertEqual(
+                self.started(refused=missing, asked="pull"),
+                [c for c in everything if c != missing],
+            )
         self.assertEqual(
             self.started(refused=self.CADDY, asked="pull")[-1],
             f"no image of {self.CADDY}",
@@ -1857,7 +1860,7 @@ class AioStart(unittest.TestCase):
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
-        caddy, address, entrance = json.loads(text)["aio_services_v1"]
+        caddy, address, entrance, _ = json.loads(text)["aio_services_v1"]
         self.assertEqual(address["container_name"], self.ADDRESS)
         self.assertLessEqual(set(address["environment"]), set(caddy["environment"]))
         self.assertEqual(
@@ -1872,6 +1875,18 @@ class AioStart(unittest.TestCase):
         self.assertNotIn("secrets", entrance)
         self.assertIn(entrance["volumes"][0], caddy["volumes"])
         self.assertEqual(len(entrance["volumes"]), 1)
+
+    def test_the_place_search_is_closed_in_and_its_volume_is_in_no_backup(self):
+        text = (REPO / "community-containers/caddy/caddy.json").read_text()
+        places = json.loads(text)["aio_services_v1"][-1]
+        self.assertEqual(places["container_name"], self.PLACES)
+        self.assertEqual(places["internal_port"], "2322")  # by the suite's network
+        self.assertTrue(places["read_only"])
+        self.assertEqual(places["memory_limit"], str(640 * 2**20))
+        [volume] = places["volumes"]
+        self.assertEqual(volume["destination"], "/data")
+        for key in ("ports", "backup_volumes", "secrets", "environment", "cap_add"):
+            self.assertNotIn(key, places)
 
 
 class EntranceState(unittest.TestCase):
@@ -2892,6 +2907,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-borgbackup", "4"),
             ("gestion-address", "5"),
             ("gestion-entrance", "7"),
+            ("gestion-places", "8"),
         )
     ]
     ROOTS = re.findall(
@@ -3057,7 +3073,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, graphics-card, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, places, entrance, graphics-card, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -3250,7 +3266,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
-        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - entrance\n      - graphics-card\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - places\n      - entrance\n      - graphics-card\n"
         "      # the clean machine's own\n"
         "      - acceptance\n      - acceptance-strict\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
@@ -3397,7 +3413,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_latest_before_an_image_s_own_checks_passed_fails_naming_them(self):
-        for job in ("speech", "reader", "entrance"):
+        for job in ("speech", "reader", "places", "entrance"):
             with self.subTest(job):
                 code, out = self.gate(
                     self.PUBLISH, self.PUBLISH.replace(f" {job},", "")
@@ -3547,7 +3563,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(uninstall["if"], "", "a release's candidate too (#658)")
 
     EVERY_CHECK_NEEDS = (
-        "    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-strict, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
+        "    needs: [bootstrap, host-checks, speech, reader, places, entrance, certificate, acceptance, acceptance-strict, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
         "    if: inputs.version == ''\n"
     )
     MOVE_CI = "  move-ci:\n"
@@ -4340,7 +4356,7 @@ if [ -n "$fail" ]; then echo "$ERROR" >&2; exit 1; fi
 
     def test_the_jobs_of_a_release_pull_their_images_so(self):
         workflow = ReleaseWorkflowGate.WORKFLOW.read_text(encoding="utf-8")
-        for image in ("BORG_IMAGE", "SPEECH_IMAGE", "UBUNTU"):
+        for image in ("BORG_IMAGE", "SPEECH_IMAGE", "PLACES_IMAGE", "UBUNTU"):
             self.assertIn(
                 f'aps/release/retry-refused.sh docker pull --quiet "${image}"\n',
                 workflow,

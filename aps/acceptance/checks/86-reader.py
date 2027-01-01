@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-from browser import NEXTCLOUD, machine, occ, provisionador_state
+from browser import NEXTCLOUD, closed_in, machine, occ, provisionador_state
 from suite import IA_READER, IA_READER_PARSER
 
 PARTS = (IA_READER, IA_READER_PARSER)
@@ -26,19 +26,8 @@ if len(up) != (2 if wanted else 0):
 if not wanted:
     sys.exit(0)
 
-pinned = machine("cat /opt/aps-conecta/gestion/images.lock").splitlines()
 for part in PARTS:
-    found = json.loads(machine(f"sudo docker inspect {part}"))[0]
-    if found["Config"]["Image"] not in pinned:
-        sys.exit(
-            f"{part} runs {found['Config']['Image']}, which images.lock does not pin"
-        )
-    if not found["HostConfig"]["ReadonlyRootfs"] or not found["HostConfig"]["Memory"]:
-        sys.exit(f"{part} runs with a writable root or without a memory cap")
-    status = machine(f"sudo docker exec {part} cat /proc/1/status").split()
-    held = {status[status.index(f"{kind}:") + 1] for kind in ("CapPrm", "CapEff")}
-    if held != {"0" * 16}:
-        sys.exit(f"{part} runs with capabilities: {held}")
+    closed_in(part)
 print(
     "both run the digest the release pins, with a read-only root, a memory cap and no capability"
 )

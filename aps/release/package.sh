@@ -13,18 +13,18 @@
 #   SHA256SUMS                        checksums of the three
 # Usage: package.sh <tag> <mastercontainer image@digest> <nextcloud image@digest> <caddy image@digest>
 #                   <speech image@digest> <reader image@digest> <borgbackup image@digest> <address image@digest>
-#                   <entrance image@digest> <out-dir>
+#                   <entrance image@digest> <places image@digest> <out-dir>
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[ "$#" -eq 10 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <speech-ref> <reader-ref> <borgbackup-ref> <address-ref> <entrance-ref> <out-dir>" >&2; exit 2; }
-tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 speech=$5 reader=$6 borgbackup=$7 address=$8 entrance=$9 out=${10}
+[ "$#" -eq 11 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <speech-ref> <reader-ref> <borgbackup-ref> <address-ref> <entrance-ref> <places-ref> <out-dir>" >&2; exit 2; }
+tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 speech=$5 reader=$6 borgbackup=$7 address=$8 entrance=$9 places=${10} out=${11}
 bundle="gestion-aio-$tag.tar.gz"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 printf '%s\n' "$tag" > "$stage/VERSION"
 {
-  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy" "$speech" "$reader" "$borgbackup" "$address" "$entrance"
+  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy" "$speech" "$reader" "$borgbackup" "$address" "$entrance" "$places"
   jq -r '.aio_services_v1[] | select(.image_tag | startswith("sha256:")) | "\(.image)@\(.image_tag)"' php/containers.json
 } > "$stage/images.lock"
 # The one choice between test builds and releases: a test build claims names under ci.gestion.apsconecta.cl from

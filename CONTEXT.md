@@ -30,7 +30,7 @@ conformance gate enforces it.
 **Suite release**:
 One tested set, published as a version of this repo: our master container, our thin Nextcloud image (which carries our
 apps at pinned versions, the theme and the Suite app), Caddy, Borg, Speech and reader images, a small address
-container and the Entrance, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
+container, the Entrance and the Place search, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
 server takes it only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks
 attach their own screenshots as their evidence.
 
@@ -437,6 +437,14 @@ our own image (`aps/images/reader`) that turns one file into passages, each with
 supervisor, on the suite's network, and the parser, which alone opens the file and has no network. It keeps no file.
 «IA» runs them as our «reader» community container, with 1 GiB of memory between both, which the fit rule counts for
 every Model but the one in use.
+
+**Place search** (buscador de lugares):
+The container that finds streets, places and addresses of all of Chile while a person types, for Territorio (ADR 0011):
+Photon in our own image (`aps/images/places`), which each Suite release builds and pins by digest. It comes with every
+server and nobody chooses it. Only the suite's network reaches it, and it keeps no log of what is searched. It downloads
+its data by itself, about 630 MB, and renews them each week; until the first ones come it answers that it is not ready,
+which is no fault. The suite starts, updates and backs up without it, and each start tries it again. Its data are not in
+the backup. The Suite app gives Territorio its address once (`0023-place-search`).
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
