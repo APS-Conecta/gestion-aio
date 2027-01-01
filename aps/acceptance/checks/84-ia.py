@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«IA» on the CPU-only server the acceptance VM is, the Model's minimum server (#162, Limits and timings): with
-«IA» on (17-install ticks it), a staff member asks for the Review of a document longer than one chunk — the
+«IA» on (17-install ticks it), a jefatura asks for the Review of a document longer than one chunk — the
 fixture carries errors, gaps and unclear parts on purpose — and the Model, reached through TaskProcessing and the
 connector alone, answers a report with findings, each well shaped and quoting the document; the Review runs at
 once, its passes one per chunk and one over their summaries. A second Review, asked together with the first,
@@ -15,7 +15,8 @@ it. Last, the connector's model list refreshes (#232): its model-list call, whic
 change makes, reaches the Speech model's container, which answers the one model under the name the connector uses,
 and Nextcloud's log holds no error of the refresh — below the Speech model's floor the step installs no speech
 service, so the connector holds no speech address and the case rests, as 83-speech's own checks rest there.
-Nothing asserts the
+Before all that,
+who uses «IA» is read: those who run the centre, by their role, and nobody else. Nothing asserts the
 Model's wording: the report's shape and the Edition's own facts are all the check reads. The Model's answers take
 minutes on the CPU; the check's deadlines fit the 25 minutes the run gives one check."""
 
@@ -45,7 +46,7 @@ OWNER, READER, ADMIN = (
     "prueba.ia",
     "prueba.lectora",
     "prueba.gestora",
-)  # the staff member, a Reader, an admin
+)  # a jefatura, a Reader, an admin
 EDITORS, READERS = (
     "ia-editores",
     "ia-lectores",
@@ -151,8 +152,10 @@ if "ia" not in json.loads(occ("app:list --output=json"))["enabled"]:
 
 for group in (EDITORS, READERS):
     occ(f"group:add {group}")
-password = person(OWNER, "Prueba IA", EDITORS)
-reader = person(READER, "Prueba Lectora", READERS)
+# Both use «IA» by their role, as the suite's starting list has it, which no check changes.
+secretary = "role-secretario-direccion"
+password = person(OWNER, "Prueba IA", "role-jefe-unidad", teams.JEFATURAS, EDITORS)
+reader = person(READER, "Prueba Lectora", secretary, teams.ROLES[secretary][1], READERS)
 admin = person(ADMIN, "Prueba Gestora", teams.JEFATURAS)
 occ(f"group:adduser admin {ADMIN}")
 ia.no_digest(ADMIN, admin)
@@ -161,24 +164,34 @@ hours = ia.off_hours(
 )  # a test window that covers this check, as the seam's does
 print(f"Off hours {hours} cover the test run")
 
-# The jefaturas administer «IA» without being Nextcloud admins (ia#208): the installer delegated its administration to
-# their group, so theirs is the only account of these three its settings answer.
-for user, role, expected in (
-    ("prueba.jefatura", "role-jefe-unidad", 200),
-    ("prueba.medico", "role-medico", 403),
-    ("prueba.secretaria", "role-secretario-direccion", 403),
+# Those who run the centre use «IA» and nobody else does (ia#309): its API and its page answer the rest 403, and their app
+# menu has no «IA». The jefaturas administer it without being Nextcloud admins (ia#208): the installer delegated its
+# administration to their group, so theirs is the only account of these three its settings answer.
+for user, role, uses, administers in (
+    ("prueba.jefatura", "role-jefe-unidad", True, True),
+    ("prueba.medico", "role-medico", False, False),
+    ("prueba.secretaria", "role-secretario-direccion", True, False),
 ):
-    status, _ = as_person(
-        user,
-        person(user, "Prueba Administración", role, teams.ROLES[role][1]),
-        "GET",
-        f"{ia.suite()}/ocs/v2.php{ia.API}/admin/settings?format=json",
-    )
-    if status != expected:
+    secret = person(user, "Prueba Administración", role, teams.ROLES[role][1])
+    for path, allowed in (
+        (f"/ocs/v2.php{ia.API}/bulletins?format=json", uses),
+        ("/index.php/apps/ia/", uses),
+        (f"/ocs/v2.php{ia.API}/admin/settings?format=json", administers),
+    ):
+        status, _ = as_person(user, secret, "GET", f"{ia.suite()}{path}")
+        if (status == 200) != allowed or status not in (200, 403):
+            sys.exit(
+                f"{path} answered {status} to a person of {role}, not {200 if allowed else 403}"
+            )
+    status, links = ia.ocs(user, secret, "GET", "/core/navigation/apps")
+    if status != 200 or ("ia" in {link["id"] for link in links}) != uses:
         sys.exit(
-            f"«IA»'s admin settings answered {status} to a person of {role}, not {expected}"
+            f"the app menu of a person of {role} answered {status}, {'without' if uses else 'with'} «IA»"
         )
-print("a jefatura administers «IA»; a médico and the Secretario/a de Dirección do not")
+print(
+    "a jefatura uses and administers «IA», the Secretario/a de Dirección uses it, and a médico does neither: 403, and "
+    "no «IA» in their app menu"
+)
 
 text = FIXTURE.read_bytes()
 status, created = ia.ocs(

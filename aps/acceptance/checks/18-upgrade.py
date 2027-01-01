@@ -11,7 +11,10 @@ night's backup, and has the images it ran then; it has no other image but the on
 the night finds them by (#420). The staff's files, the accounts and the settings are as seed.py left them,
 allow_local_remote_servers has Nextcloud's default, the staff member signs in with their password and reads the file they
 saved, the server keeps the APS Conecta theme, whose help page answers, the custom menu gets the theme's logo for it and
-«Inicio» as the app it lists first, and the suite's data stays where the previous release kept it (run.sh's KEPT).
+«Inicio» as the app it lists first, and the suite's data stays where the previous release kept it (run.sh's KEPT). «IA»,
+which the previous release's install turned on, runs its pinned App release, is for the groups it starts with and keeps
+Dirección's and Subdirección's folders out, and a jefatura's question finds the document it saved before, once «IA» has
+read the suite's documents, which an update can have it read anew.
 
 With HELD_IMAGES, it instead follows a night whose backup failed (#409): every container runs the image it ran before,
 the mastercontainer's own included, and the administrator's notices report the failed backup — and, with updates on,
@@ -36,10 +39,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import apps
+import ia
+import teams
 from browser import (
     HOME_APP,
     LABEL,
     MENU_LOGO,
+    NEXTCLOUD,
     aio_config,
     as_person,
     entrance_told,
@@ -57,6 +64,12 @@ from brand import HELP, THEME
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
+IA_STARTS_WITH = {  # the app config of «IA» the suite writes once (APS-Conecta/ia#309)
+    "ia_groups": [teams.JEFATURAS, "role-secretario-direccion"],
+    "protected_folders": ["Unidades/Dirección", "Unidades/Subdirección"],
+}
+QUESTION = "¿Qué archivo existía antes de la noche de AIO?"  # seed.py's file says it
+READ_WITHIN = 10  # minutes for the reader and Elasticsearch to be up, and for «IA» to read the suite's documents
 READY_WITHIN = 10  # minutes for Nextcloud to finish its own upgrade
 NOTICE_WITHIN = 10  # minutes for the night's job, which sends the notice last
 CHECKED_WITHIN = 20  # minutes for Nextcloud's cron, every 5, to update the store's apps and then check the night
@@ -183,6 +196,36 @@ def night_with_the_release_marked(before, mark):
     )
 
 
+def ia_after(seeded):
+    """«IA» at its pin, with its starting lists, finds for a jefatura a document from before the upgrade."""
+    version = json.loads(occ("app:list --output=json"))["enabled"].get("ia")
+    if f"v{version}" != apps.IA["tag"]:
+        sys.exit(f"after AIO's night «IA» runs {version}, not {apps.IA['tag']}")
+    for key, expected in IA_STARTS_WITH.items():
+        value = occ(f"config:app:get ia {key} --default-value=null").strip()
+        if json.loads(value) != expected:
+            sys.exit(f"after AIO's night «IA»'s {key} is {value}, not {expected}")
+    deadline = time.monotonic() + READ_WITHIN * 60
+    # it fails, saying why, while the reader or Elasticsearch does not answer yet
+    while "Archivos en el índice" not in (
+        said := machine(f"{NEXTCLOUD} php occ --no-ansi ia:index || true")
+    ):
+        if time.monotonic() > deadline:
+            sys.exit(f"«IA» did not read the documents in {READ_WITHIN} minutes: {said}")  # fmt: skip
+        time.sleep(15)
+    status, found = ia.ocs(
+        seeded["user"], os.environ["TEST_PASSWORD"], "POST", f"{ia.API}/search",
+        {"question": QUESTION},
+    )  # fmt: skip
+    if status != 200 or seeded["file"] not in [p["name"] for p in found["passages"]]:
+        sys.exit(
+            f"«IA» answered {status} without the document saved before the upgrade"
+        )
+    print(
+        f"«IA» {version} has its starting lists, and finds a document from before the upgrade"
+    )
+
+
 if held_images := os.environ.get("HELD_IMAGES"):
     ran = json.loads(Path(held_images).read_text(encoding="utf-8"))
     if mark := os.environ.get("FAILED_MARK"):
@@ -298,6 +341,8 @@ if (held := server_setting("allow_local_remote_servers")) is not None:
     )
 if (now := layout()) != kept:
     sys.exit(f"AIO's night moved the suite's data: {kept} → {now}")
+
+ia_after(seeded)
 
 # «sudo aps-conecta» runs what the night's mastercontainer ships, so it says the new release.
 said = machine("sudo aps-conecta < /dev/null || true")

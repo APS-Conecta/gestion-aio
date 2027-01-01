@@ -1,0 +1,2 @@
+Novedades: «IA» es ahora para quienes dirigen el centro. Si la usabas y la necesitas, pídele a la dirección, a la subdirección o a un administrador que la abra a tu grupo.
+Novedades: Las primeras noches después de actualizar, «IA» vuelve a leer los documentos. Mientras tanto, «Buscar en documentos» no encuentra los que le falta leer.
