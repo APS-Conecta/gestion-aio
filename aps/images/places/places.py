@@ -36,6 +36,10 @@ MANIFEST = (
 )
 NOT_READY = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 OPENING = 180  # seconds for Photon to answer; with all of Chile it takes 8
+# times its packed size to have free for a database; it took 1.55 on 2026-12-27, 984 MB of 637
+UNPACKED = 2
+# bytes left for the rest of the server, as many as the installer asks for a backup (MIN_BACKUP_GB, install.sh)
+SPARE = 5 * 10**9
 HOUR = 3600
 # UTC; the suite's own night begins at 06:00 by default and stops the containers
 NIGHT = 8 * HOUR
@@ -147,6 +151,11 @@ def downloaded():
         if (DATA / digest).is_dir():
             log("its data is the newest")
             return False
+        free, needed = shutil.disk_usage(DATA).free, layer["size"] * UNPACKED + SPARE
+        if free < needed:
+            raise OSError(
+                f"{free / 1e9:.2f} GB free of the {needed / 1e9:.2f} it needs"
+            )
         with get(f"v2/{NAME}/blobs/{layer['digest']}", token) as answer:
             layer = Hashed(answer)
             # unpacked as it arrives, so that the disk never holds the packed one too
