@@ -354,6 +354,58 @@ class LocalAiSeam(test_seam.Seam):
         self.assertEqual({new, new + BUILT}, set(self.engine.models))
         self.assertEqual(1, len(self.told()))
 
+    def told_of_a_card(self):
+        """Each notice of a card that can use a larger Model: its text and where it leads."""
+        held = self.ocs("admin", "/apps/notifications/api/v2/notifications")[1]
+        return [
+            (each["message"], each["link"])
+            for each in held
+            if (each["app"], each["object_id"]) == (APP, "card")
+        ]
+
+    def test_a_card_new_to_the_server_offers_a_larger_model_once(self):
+        self.installed()
+        card = {"gpu_vendor": "nvidia", "gpu_room": 8, "offer": E4B["model"]}
+        for _ in range(2):  # each start hands the same over
+            self.assertEqual("", self.an_update(**card))
+            [(text, link)] = self.told_of_a_card()
+        self.assertEqual(
+            "El servidor tiene una tarjeta gráfica que puede usar Gemma 4 E4B, que responde bien más preguntas. "
+            "Puedes cambiar el modelo en «Modelo».",
+            text,
+        )
+        self.assertTrue(link.endswith("#configuracion"), link)
+        self.assert_uses(E2B)
+        self.assertNotIn(E4B["model"], [tag for _, tag in self.engine.asked])
+        # Another card's notice takes the place of the one before. The card goes, the notice too; a known one tells
+        # nothing new, and another one does.
+        larger, another = {**card, "gpu_room": 24}, {**card, "gpu_room": 16}
+        for found, told in ((larger, 1), ({}, 0), (card, 0), (another, 1)):
+            with self.subTest(found):
+                self.assertEqual("", self.an_update(**found))
+                self.assertEqual(told, len(self.told_of_a_card()))
+        # On «IA»'s page, with no run of the step in between.
+        self.admin_picks(E4B)
+        self.assertEqual([], self.told_of_a_card())
+
+    def test_a_card_offers_nothing_that_is_not_larger_or_that_the_engine_cannot_use(
+        self,
+    ):
+        self.installed()
+        card = {"gpu_vendor": "nvidia", "gpu_room": 8, "offer": E4B["model"]}
+        self.engine.card = 0
+        self.assertEqual("", self.an_update(**card))
+        self.engine.card = 1
+        for nothing in ({"offer": ""}, {"offer": E2B["model"]}, {"offer": "otro:1b"}):
+            with self.subTest(nothing):
+                self.assertEqual("", self.an_update(**{**card, **nothing}))
+                self.assertEqual([], self.told_of_a_card())
+        self.assertEqual("", self.an_update(**card))
+        self.assertEqual(1, len(self.told_of_a_card()))
+        self.admin_picks(E4B)
+        self.assertEqual("", self.an_update(**{**card, "gpu_room": 24}))
+        self.assertEqual([], self.told_of_a_card())
+
     def test_the_old_model_stays_while_the_new_one_does_not_come_or_does_not_answer(
         self,
     ):
