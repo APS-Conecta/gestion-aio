@@ -1,0 +1,3 @@
+Novedades: En Territorio, escribe tres letras o más en «Buscar lugares y calles» y aparecen calles y lugares de todo Chile, primero los de tu comuna. La calle que eliges se marca entera, y «Agregar al mapa» abre el formulario de un lugar encontrado con sus datos ya escritos. Solo la última fila, «Buscar «…» en OpenStreetMap», envía fuera de tu centro lo que escribiste: no la uses con datos de pacientes.
+Novedades: En Territorio, el mapa se abre donde lo dejaste, y un clic en un registro abre su ficha completa.
+Novedades: En Territorio, «Análisis» compara los sectores por «Lugares por cada 1.000 personas», y «Tabla» tiene su propia búsqueda.

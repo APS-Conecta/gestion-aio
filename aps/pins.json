@@ -1,7 +1,7 @@
 [
   {"id": "intravox", "name": "Inicio", "source": "fork", "repo": "APS-Conecta/IntraVox", "tag": "v3.5.0"},
   {"id": "epidemiologia", "name": "Epidemiología", "source": "own", "repo": "APS-Conecta/epidemiologia", "tag": "v0.13.1"},
-  {"id": "territorio", "name": "Territorio", "source": "own", "repo": "APS-Conecta/territorio", "tag": "v0.84.2"},
+  {"id": "territorio", "name": "Territorio", "source": "own", "repo": "APS-Conecta/territorio", "tag": "v0.85.0"},
   {"id": "files_upload_guard", "name": "Protección de cargas de archivos", "source": "own", "repo": "APS-Conecta/files-upload-guard", "tag": "v0.1.4"},
   {"id": "files_fulltextsearch", "name": "Búsqueda en archivos", "source": "fork", "repo": "APS-Conecta/files-fulltextsearch", "tag": "v34.0.6"},
   {"id": "eurooffice", "name": "Euro-Office", "source": "fork", "repo": "APS-Conecta/eurooffice", "tag": "v11.0.11"},
