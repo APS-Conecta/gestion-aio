@@ -6,7 +6,7 @@ operator ticked on «Revisar», and «IA» when the operator chose it, which its
 while no other optional app is enabled (own and fork) or installed (store), nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
 App release whose tag aps/pins.json pins. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
-«Inicio» once IntraVox loaded it. «IA», whose link a plain staff member does not have, opens so for a jefatura. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
+«Inicio» once IntraVox loaded it. Territorio finds a street for them through the place search. «IA», whose link a plain staff member does not have, opens so for a jefatura. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
 API v1 shows in the Record sheet in Unidades/Recursos Humanos within 90 s, which the image's background-job worker
 for the app's rewrite job takes, not the cron of every 5 minutes. With «Estadística» ticked, its settings answer
 SOME's jefatura and the Director/a, and not the staff member. With «Tótem» ticked, it holds its starting set: a unidad
@@ -50,7 +50,7 @@ SCREENS = {
     # not its heading, «Inicio», which IntraVox shows also when the page did not load
     "intravox": ("link", "Ver todos los avisos"),
     "epidemiologia": ("navigation", "Epidemiología"),
-    "territorio": ("combobox", "Buscar lugares, activos o calles"),
+    "territorio": ("combobox", "Buscar lugares y calles"),
     "farmacia": ("group", "Vista"),
     "estadistica": ("navigation", "Estadística"),
     "totem": ("navigation", "Tótem"),
@@ -239,6 +239,30 @@ with chromium() as browser:
         its = person(JEFATURA, "Prueba Jefatura", teams.STAFF, "role-jefe-unidad", teams.JEFATURAS)  # fmt: skip
         page = signed_in(browser, suite, JEFATURA, its)
         opens(page, JEFATURA, links_of(JEFATURA, its), "ia")
+# What Territorio asks while a person types, in Valdivia. 31-place-search waited for the data. Never its /osm-search, which
+# goes to OpenStreetMap's public service.
+status, body = as_person(
+    USER,
+    password,
+    "POST",
+    f"{suite}/index.php/apps/territorio/place-search",
+    json.dumps(
+        {
+            "text": "general lagos",
+            "south": -39.9,
+            "west": -73.3,
+            "north": -39.75,
+            "east": -73.15,
+        }
+    ).encode(),
+    {"Content-Type": "application/json"},
+)
+names = [row["name"] for row in json.loads(body)["rows"]] if status == 200 else []
+print(f"Territorio's place search answered {status} to {USER} with {names}")
+if not any("general lagos" in name.lower() for name in names):
+    wrong.append(
+        f"Territorio finds no «general lagos» for {USER}: {status} with {names}"
+    )
 # Every jefatura configures Estadística without being a Nextcloud admin: the suite delegated its settings to them.
 if "estadistica" in ticked:
     some, director = (
