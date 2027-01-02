@@ -20,9 +20,10 @@ const SLUGS = { 999001: 'cesfam-los-castanos', 999002: 'cecosf-estrecho' }
 const CASTANOS = 'cesfam-los-castanos.gestion.apsconecta.cl'
 const ESTRECHO = 'cecosf-estrecho.gestion.apsconecta.cl'
 const CHALLENGE = (n) => String(n).padEnd(43, 'x')
-const LIMITS = { perIpPerDay: 3, perWeek: 50 } // production's, from wrangler.jsonc
+const { vars: PRODUCTION } = JSON.parse(readFileSync(new URL('wrangler.jsonc', import.meta.url), 'utf8').replace(/^\/\/.*$/gm, ''))
+const LIMITS = { perIpPerDay: PRODUCTION.CLAIMS_PER_IP_PER_DAY, perWeek: PRODUCTION.CLAIMS_PER_WEEK }
 const DAY = 86_400_000
-const MANY = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [String(999100 + i), `centro-${i}`]))
+const MANY = Object.fromEntries(Array.from({ length: 90 }, (_, i) => [String(999100 + i), `centro-${i}`]))
 
 function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {}, cuts = {}, testsOpen = false } = {}) {
 	const cloudflare = fakeCloudflare({ token: TOKEN, zone: ZONE })
@@ -129,18 +130,18 @@ test('an address claims at most three names a day; the fourth answers 429 and cl
 	assert.equal((await names.claim('999104', '203.0.113.5')).status, 201)
 })
 
-test('all addresses together claim at most 50 names a rolling week, and a release gives none back', async () => {
+test('all addresses together claim at most 80 names a rolling week, and a release gives none back', async () => {
 	const names = deployment({ table: MANY })
-	for (let i = 0; i < 50; i++) {
+	for (let i = 0; i < 80; i++) {
 		assert.equal((await names.claim(String(999100 + i), `10.0.${i}.1`)).status, 201)
 	}
 	assert.equal((await names.release('999100')).status, 200)
 	names.restart()
-	const { status, body } = await names.claim('999150', '10.1.0.1')
+	const { status, body } = await names.claim('999180', '10.1.0.1')
 	assert.equal(status, 429)
-	assert.match(body.error, /50 names this week/)
+	assert.match(body.error, /80 names this week/)
 	names.clock.ms += 7 * DAY
-	assert.equal((await names.claim('999150', '10.1.0.1')).status, 201)
+	assert.equal((await names.claim('999180', '10.1.0.1')).status, 201)
 })
 
 test('concurrent claims for one code hand out one credential', async () => {

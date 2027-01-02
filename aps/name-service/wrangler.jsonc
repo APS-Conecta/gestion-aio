@@ -13,7 +13,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": {
-    "ZONE": "apsconecta.cl", "NAME_SUFFIX": "gestion.apsconecta.cl", "CLAIMS_PER_IP_PER_DAY": 3, "CLAIMS_PER_WEEK": 50
+    "ZONE": "apsconecta.cl", "NAME_SUFFIX": "gestion.apsconecta.cl", "CLAIMS_PER_IP_PER_DAY": 3, "CLAIMS_PER_WEEK": 80
   },
   "durable_objects": { "bindings": [{ "name": "NAMES", "class_name": "Names" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Names"] }],
