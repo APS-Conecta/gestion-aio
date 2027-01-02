@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 APS = Path(__file__).resolve().parents[2]
@@ -136,8 +137,9 @@ def modules():
 
 
 def services():
-    command = ("systemctl", "list-units", "--state=active", "--plain", "--no-legend")
-    said = host(*command, "nvidia*.service", "*dcgm*.service", failed="systemd did not answer")  # fmt: skip
+    """The driver's running services, and before them the toolkit's watcher, whose service loads the driver again."""
+    command = ("systemctl", "list-units", "--state=active,activating", "--plain", "--no-legend")  # fmt: skip
+    said = host(*command, "nvidia*.path", "nvidia*.service", "*dcgm*.service", failed="systemd did not answer")  # fmt: skip
     return [line.split()[0] for line in said.splitlines()]
 
 
@@ -161,11 +163,30 @@ def unload():
     return True
 
 
+def unload_again(since):
+    """Takes out what was loaded again while the packages went: without its files nothing can load it once more. What
+    does not let go of it in some seconds is for left() to tell."""
+    if not modules():
+        return
+    say("the driver was loaded again while its packages went")
+    with contextlib.suppress(Unreachable):  # it may tell who loaded it
+        asked = ("--since", f"@{since}", "--grep", "nvidia", "--lines", "+20")
+        nvidia.run("journalctl", "--no-pager", *asked, failed="the journal says nothing of it")  # fmt: skip
+    for _ in range(5):
+        with contextlib.suppress(Unreachable):
+            for name in modules():
+                nvidia.run("rmmod", name, failed=f"{name} is in use")
+            return
+        time.sleep(5)
+
+
 def take_driver():
+    since = int(time.time())
     if own := shutil.which(UNINSTALL):
         nvidia.run(own, "--silent", failed="NVIDIA's own uninstall")  # fmt: skip
     if names := installed(toolkit=False):
         purge(names, failed="purging the driver")
+    unload_again(since)
 
 
 def take_toolkit():
