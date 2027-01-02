@@ -5,6 +5,7 @@ it, whether the machine's driver goes before the wizard installs one, how a card
 and the card's machine tell each other, against a stand-in for GitHub."""
 
 import base64
+import fnmatch
 import http.server
 import json
 import os
@@ -161,11 +162,31 @@ class TheDriverGoesOrStays(unittest.TestCase):
 
 class Machine:
     """A server with a card, as take_out.py reads and changes it: `has` is what it has, `refuses` the commands that
-    fail."""
+    fail. With `held`, the driver is loaded again while its packages go, and that many rmmod find it in use."""
 
-    def __init__(self, *refuses):
+    UNITS: ClassVar = {
+        "nvidia-cdi-refresh.path": "active",
+        "nvidia-cdi-refresh.service": "activating",
+        "nvidia-fabricmanager.service": "failed",
+        "nvidia-persistenced.service": "active",
+    }
+
+    def __init__(self, *refuses, held=None):
         self.has = {"driver", "module", "toolkit", "runtime"}
-        self.refuses, self.ran = refuses, []
+        self.refuses, self.held, self.ran, self.slept = refuses, held, [], []
+
+    def host(self, *command, failed):
+        """The units that systemd lists, by the states and names asked for."""
+        states = next(word for word in command if word.startswith("--state="))
+        return "".join(
+            f"{name} loaded {state} - -\n"
+            for name, state in self.UNITS.items()
+            if state in states.removeprefix("--state=").split(",")
+            and any(fnmatch.fnmatch(name, each) for each in command[2:])
+        )
+
+    def modules(self):
+        return ["nvidia_uvm", "nvidia"] if "module" in self.has else []
 
     def run(self, *command, failed, **_):
         line = " ".join(command)
@@ -173,6 +194,9 @@ class Machine:
         if any(line.startswith(each) for each in self.refuses):
             raise take_out.Unreachable(failed)
         if line.startswith("rmmod"):
+            if "driver" not in self.has and self.held:
+                self.held -= 1
+                raise take_out.Unreachable(failed)
             self.has.discard("module")
         if line.startswith("modprobe"):
             self.has.add("module")
@@ -184,6 +208,8 @@ class Machine:
         self.run("apt-get", *words, failed=failed)
         if words[0] == "purge":
             self.has -= {"toolkit"} if words[-1] == TOOLKIT else {"driver"}
+            if words[-1] == DRIVER and self.held is not None:
+                self.has.add("module")
 
     def installed(self, toolkit):
         name, kind = (TOOLKIT, "toolkit") if toolkit else (DRIVER, "driver")
@@ -195,6 +221,7 @@ class Machine:
 
 TOOLKIT, DRIVER = "nvidia-container-toolkit", "nvidia-utils-590"
 PURGE = "apt-get purge --allow-change-held-packages"  # the image holds its driver's
+RUNNING = [name for name, state in Machine.UNITS.items() if state != "failed"]
 
 
 class TakeOut(unittest.TestCase):
@@ -217,8 +244,8 @@ class TakeOut(unittest.TestCase):
                     facts=lambda: {**TheDriverGoesOrStays.FACTS, **facts},
                     installed=machine.installed,
                     left=machine.left,
-                    modules=lambda: ["nvidia_uvm", "nvidia"],
-                    services=lambda: ["nvidia-persistenced.service"],
+                    modules=machine.modules,
+                    host=machine.host,
                     say=said.append,
                 ),
                 mock.patch.multiple(
@@ -226,6 +253,7 @@ class TakeOut(unittest.TestCase):
                     DAEMON=Path(folder, "daemon.json"),
                 ),
                 mock.patch.object(take_out.shutil, "which", return_value=None),
+                mock.patch.object(time, "sleep", machine.slept.append),
             ):  # fmt: skip
                 code = 0
                 try:
@@ -247,6 +275,43 @@ class TakeOut(unittest.TestCase):
         ran = machine.ran
         self.assertLess(ran.index("rmmod nvidia"), ran.index(f"{PURGE} {DRIVER}"))
         self.assertEqual(ran[-1], "systemctl restart docker")
+        self.assertFalse([line for line in ran if line.startswith("journalctl")])
+
+    def test_a_driver_loaded_again_while_its_packages_go_is_unloaded_after_them(self):
+        for held, refuses in ((0, ()), (2, ()), (0, ("journalctl",))):
+            with self.subTest(held=held, refuses=refuses):
+                machine = Machine(*refuses, held=held)
+                code, said, taken = self.take(machine)
+                self.assertEqual((code, taken), (0, "driver toolkit"))
+                self.assertEqual(machine.has, set())
+                self.assertEqual(
+                    said,
+                    [
+                        "the driver was loaded again while its packages went",
+                        "the driver, the toolkit and Docker's runtime are out of the machine",
+                    ],
+                )
+                self.assertEqual(len(machine.slept), held)
+                after = machine.ran[machine.ran.index(f"{PURGE} {DRIVER}") + 1 :]
+                self.assertRegex(after[0], r"^journalctl .*--since @\d+ .*nvidia")
+                self.assertIn("rmmod nvidia", after)
+
+    def test_one_that_something_holds_is_red_within_half_a_minute(self):
+        machine = Machine(held=1000)
+        code, said, taken = self.take(machine)
+        self.assertEqual((code, taken), (1, None))
+        self.assertEqual(said[-1], "left on the machine: module")
+        self.assertGreater(len(machine.slept), 1)
+        self.assertLessEqual(sum(machine.slept), 30)
+
+    def test_what_may_load_the_driver_stops_before_the_modules_go(self):
+        machine = Machine()
+        self.take(machine)
+        before = machine.ran[: machine.ran.index("rmmod nvidia_uvm")]
+        self.assertEqual(
+            [line for line in before if line.startswith("systemctl")],
+            [f"systemctl stop {name}" for name in RUNNING],
+        )
 
     def test_a_driver_that_cannot_be_unloaded_is_put_back_and_only_the_toolkit_goes(
         self,
@@ -256,7 +321,10 @@ class TakeOut(unittest.TestCase):
         self.assertEqual((code, taken), (0, "toolkit"))
         self.assertEqual(machine.has, {"driver", "module"})
         self.assertIn("modprobe nvidia_uvm", machine.ran)
-        self.assertIn("systemctl start nvidia-persistenced.service", machine.ran)
+        self.assertEqual(
+            [line for line in machine.ran if line.startswith("systemctl start")],
+            [f"systemctl start {name}" for name in RUNNING],
+        )
         self.assertEqual(
             said,
             [
